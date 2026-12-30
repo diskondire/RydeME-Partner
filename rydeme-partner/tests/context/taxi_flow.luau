@@ -22,27 +22,41 @@ local kit=0xC9034744
 local speed=0
 local roster,positions,seatOf,occupants,exits,releases,goals={},{},{},{},{},{},{}
 local empty=string.rep("\0",16)
-local preview,serial=nil,0
+-- The fake world supplies walkers before a hail. Only the game logic may
+-- choose, claim and transfer them. Count forbidden calls even inside pcall.
 local H=loaded.vise_helpers
-H.create_ped_tracked=function(model,x,y,z,heading)
-    assert(not preview and not Offer.pending() and not Ride.trip())
-    serial+=1
-    local ped=string.format("tracked-%08d",serial)
-    preview={id=serial,ped=ped,model=model,polls=0,pins=0,visible=false}
-    positions[ped]={x=x,y=y,z=z}
-    return serial
+local realPeds=loaders["rydeme/passengers/peds"]()
+local passenger=require("rydeme/passengers/manager")
+local cleanup=require("rydeme/passengers/cleanup")
+local crowd,actors,claimed={},{},{}
+local preview,serial,forbidden=nil,0,0
+local function forbiddenCall()
+    forbidden+=1
+    error("Street must not create, clone, reposition or delete a rider")
 end
-H.create_result=function(id)
-    assert(id==preview.id and preview.pins==0)
-    preview.polls+=1
-    if preview.polls==1 then return 1,empty end
-    if preview.polls==2 then table.insert(roster,preview.ped) end
-    return 2,preview.ped
+H.create_ped_tracked,H.create_result,H.create_release=forbiddenCall,forbiddenCall,forbiddenCall
+local function walkers(q,count)
+    table.clear(crowd)
+    local models={"0xD9A837F1D496EC8B","0x11CE72690BB236BC","0x18D8BBD5CD2EBEB3"}
+    for i=1,count do
+        serial+=1
+        local ped=string.format("street%010d",serial)
+        local actor={ped=ped,model=models[i],visible=true,since=U.clock,dx=.65,flags={}}
+        actors[ped]=actor
+        crowd[i]=ped
+        positions[ped]={x=q.x+.6*(i-1),y=q.y,z=q.z}
+    end
+    preview=actors[crowd[1]]
 end
-H.create_release=function(id)
-    assert(id==preview.id)
-    preview.pins+=1
-    return true
+realPeds.scan=function(x,y,z,radius,kind)
+    local handles={}
+    if kind==realPeds.PED_TYPE then
+        for _,ped in crowd do
+            local p=positions[ped]
+            if p and (p.x-x)^2+(p.y-y)^2+(p.z-z)^2<=radius^2 then table.insert(handles,ped) end
+        end
+    end
+    return {handles=handles,size=#handles,count=#handles}
 end
 local voice=loaded["rydeme/passengers/voice"]
 voice.FARE_HAILS={0xA5AE8870,0x9CC6B259,0x9C023ECA}
@@ -57,19 +71,35 @@ local function exit(p)
     seatOf[p]=nil
     positions[p]=point
 end
+local exists=H.entity_exists
+H.entity_exists=function(p)
+    if actors[p] then return not actors[p].gone end
+    return exists(p)
+end
 loaded.vise_helpers.entity_coords=function(p)
+    local actor=actors[p]
+    if actor and not claimed[p] then
+        if actor.gone or not positions[p] then return false end
+        positions[p].x+=actor.dx*(U.clock-actor.since)
+        actor.since=U.clock
+    end
     local at=if seatOf[p] then point else positions[p] or point
     return true,at.x,at.y,at.z
 end
 local peds=loaded["rydeme/passengers/peds"]
-local pedestrians,claimed={},{}
+local pedestrians={}
+peds.streetWalkers=realPeds.streetWalkers
+peds.streetSafe=realPeds.streetSafe
 peds.standWalker=function(q)
     local ped=table.remove(pedestrians,1)
     if not ped then return nil end
     positions[ped]={x=q.x+6,y=q.y,z=q.z}
     return ped,"0xD9A837F1D496EC8B"
 end
-peds.ordinary=function(ped) return not claimed[ped] end
+peds.ordinary=function(ped)
+    if actors[ped] then return realPeds.ordinary(ped) end
+    return not claimed[ped]
+end
 peds.of_model=function() return roster end
 peds.scan=function() return {size=0} end
 local clear=loaded["rydeme/passengers/clear"]
@@ -97,13 +127,56 @@ loaded["rydeme/passengers/exit"].start=function(p)
     exits[p]=(exits[p] or 0)+1
     exit(p)
 end
-loaded["rydeme/passengers/fare"].release=function(p)
+local fare=loaded["rydeme/passengers/fare"]
+local actualFare=loaders["rydeme/passengers/fare"]()
+fare.detach,fare.flee,fare.lost=actualFare.detach,actualFare.flee,actualFare.lost
+fare.release=function(p)
+    if actors[p] then
+        check(not actors[p].gone,"no release against a lost handle")
+        exit(p)
+        actualFare.own(p)
+        return
+    end
     require("rydeme/passengers/cleanup").handoff(p,false)
     releases[p]=(releases[p] or 0)+1
     exit(p)
 end
 vise.native.call=function(k,s,...)
     local a,b,c,d=...
+    if k=="ENTITY::SET_PED_AS_NO_LONGER_NEEDED" then
+        local ped=buffer.readstring(a,0,16)
+        if not actors[ped] or actors[ped].gone or not claimed[ped] or cleanup.guard(ped) then forbiddenCall() end
+        releases[ped]=(releases[ped] or 0)+1
+        claimed[ped]=nil
+        return
+    end
+    local actor=actors[a]
+    if actor then
+        if k=="ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then
+            actor.claims=(actor.claims or 0)+1
+            if c~=false or claimed[a] or actor.gone then forbiddenCall() end
+            if actor.refuse then return end
+            claimed[a]=true
+            table.insert(roster,a)
+            return
+        elseif k=="ENTITY::IS_ENTITY_A_MISSION_ENTITY" then return claimed[a]==true or actor.mission==true
+        elseif k=="ENTITY::GET_ENTITY_MODEL" then return actor.model
+        elseif k=="ENTITY::DOES_ENTITY_EXIST" then return not actor.gone
+        elseif k=="ENTITY::IS_ENTITY_VISIBLE" then return actor.visible
+        elseif actor.unreadable==k then error("status unavailable")
+        elseif k=="ENTITY::IS_ENTITY_A_PED" or k=="PED::IS_PED_HUMAN" then return true
+        elseif k=="PED::SET_PED_CAN_PLAY_GESTURE_ANIMS" and b==true then
+            if not Offer.pending() and not Ride.trip() then actor.gesture=true end
+            return
+        elseif k=="ENTITY::SET_ENTITY_VISIBLE" or k=="ENTITY::PLACE_ENTITY_ON_GROUND_PROPERLY"
+            or k:find("SET_ENTITY_COORDS") or k:find("COPY_PED") or k:find("CLONE_PED") then forbiddenCall()
+        elseif actor.flags[k] then return true
+        elseif k=="PED::IS_PED_A_PLAYER" or k=="PED::IS_PED_DEAD_OR_DYING" or k=="PED::IS_PED_IN_COMBAT"
+            or k=="PED::IS_PED_FLEEING" or k=="PED::IS_PED_RAGDOLL" or k=="PED::IS_PED_USING_ANY_SCENARIO" then
+            return false
+        end
+    end
+    if k=="ENTITY::DELETE_ENTITY" or k=="PED::DELETE_PED" then forbiddenCall() end
     if type(a)=="string" and a:sub(1,4)=="walk" then
         if k=="ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then
             assert(c==false and not claimed[a])
@@ -128,24 +201,13 @@ vise.native.call=function(k,s,...)
         return true
     elseif k=="ENTITY::DOES_ENTITY_EXIST" and a=="donor" then return true
     elseif k=="PED::IS_PED_HUMAN" and a=="donor" then return true
-    elseif preview and a==preview.ped and (k=="ENTITY::DOES_ENTITY_EXIST" or k=="ENTITY::IS_ENTITY_A_MISSION_ENTITY"
-        or k=="PED::IS_PED_HUMAN") then return not preview.deleted
-    elseif preview and a==preview.ped and k=="ENTITY::GET_ENTITY_MODEL" then return preview.model
-    elseif preview and a==preview.ped and k=="ENTITY::IS_ENTITY_VISIBLE" then return preview.visible
-    elseif preview and a==preview.ped and k=="ENTITY::SET_ENTITY_VISIBLE" then preview.visible=b return
-    elseif preview and a==preview.ped and k=="PED::SET_PED_CAN_PLAY_GESTURE_ANIMS" and b==true then
-        if not Offer.pending() and not Ride.trip() then preview.gesture=true end
-        return
-    elseif preview and k=="ENTITY::DELETE_ENTITY" and buffer.readstring(a,0,16)==preview.ped then
-        preview.deleted=true
-        preview.deletions=(preview.deletions or 0)+1
-        return
     elseif k=="VEHICLE::IS_VEHICLE_SEAT_FREE" then return not occupants[b]
     elseif k=="VEHICLE::GET_PED_IN_VEHICLE_SEAT" then return if b==-1 then "player" else occupants[b] or empty
     elseif k=="PED::IS_PED_IN_ANY_VEHICLE" then return seatOf[a]~=nil
     elseif k=="PED::GET_VEHICLE_PED_IS_USING" then return if seatOf[a] then cab else empty
     elseif k=="PED::IS_PED_SITTING_IN_VEHICLE" or k=="PED::IS_PED_IN_VEHICLE" then return a=="player" or seatOf[a]~=nil
     elseif k=="VISE::_CREATE_PED" then
+        if #crowd>0 then forbiddenCall() end
         local ped=string.char(65+#roster)
         table.insert(roster,ped)
         positions[ped]={x=b,y=c,z=d}
@@ -160,12 +222,15 @@ vise.native.call=function(k,s,...)
 end
 -- Exercise the real Group draw with a deterministic high popularity roll.
 local wanted=2
+local source,refuse,marker,lastStreet
 local size=group.taxiSize
-group.taxiSize=function(kind,capacity)
+group.taxiSize=function(kind,capacity,roll)
+    if source=="Street" then return size(kind,capacity,roll) end
     return size(kind,capacity,if wanted==3 then 0.9 else 0.1)
 end
 local draw=group.draw
-group.draw=function(name,stats,_,purpose)
+group.draw=function(name,stats,roll,purpose)
+    if source=="Street" then return draw(name,stats,roll,purpose) end
     return draw(name,stats,if wanted==1 then 0.01 else 0.99,purpose)
 end
 open()
@@ -220,8 +285,12 @@ do
     C.curb,point,vise.native.call,speed=oldSite,oldPoint,oldNative,0
 end
 check(pref.values.taxiMode==nil,"no dispatch filter")
-local source,refuse,marker,lastStreet
 local cooldownEnd
+local startStreet=passenger.streetStart
+passenger.streetStart=function(vehicle,origin,...)
+    if source=="Street" then walkers(origin.wait,wanted) end
+    return startStreet(vehicle,origin,...)
+end
 curb.tick=function(sh,dt)
     -- Independent scenarios skip only the wait left by the prior synthetic trip.
     if source=="Street" and not marker and not sh.curb then sh.hailAt=nil end
@@ -236,7 +305,7 @@ curb.tick=function(sh,dt)
         if source=="Street" then
             local interval=sh.hailAt-U.clock
             check(interval>=10 and interval<=90,"next hail timed from visibility")
-            check(preview.gesture and #roster==1 and roster[1]==preview.ped,"one gesturing lead on approach")
+            check(preview.gesture and #roster==wanted and roster[1]==preview.ped,"one gesturing lead on approach")
             check(U.distance(positions[preview.ped],marker)<=10 and U.distance(point,marker)>12,"lead at curb before stop")
         else check(not preview and #roster==0,"stand cue has no pre-booking rider") end
     end
@@ -250,16 +319,18 @@ for _,scenario in {
     {"App",2},{"App",3},{"App",1},{"App",3,"blocked"},
     {"Stand",2,5585},{"Stand",1,6185,"counter"},{"Stand",3,5609},
     {"Street",1,6265,"refuse"},{"Street",3,6289,"counter"},
-    {"Street",2,6657},{"Street",1,6665},{"Street",1,6305,"depart"},
+    {"Street",2,6657},{"Street",1,6665},{"Street",3,6305,nil,"vanish"},{"Street",1,6313,"depart"},
     {"App",1,"loseKit"},
 } do
     local n=scenario[2]
     wanted=n
     blockedRider=if scenario[3]=="blocked" then "C" else nil
     source=scenario[1]
+    if scenario[5]=="vanish" then cooldownEnd=nil end
     refuse=scenario[4]=="refuse"
     lastStreet,marker=marker,nil
     preview=nil
+    table.clear(crowd)
     local paid=credits
     local slot=scenario[3]
     pedestrians=if slot==5609 then {"walk1","walk2"} elseif slot==6185 then {"walk3"} else {}
@@ -296,6 +367,7 @@ for _,scenario in {
         offer=Offer.peek()
         if offer and offer.started then break end
     end
+    check(forbidden==0,"no tracked creation or clone during search")
     check(offer and offer.started and not Ride.trip(),"explicit response required")
     if source=="App" and n==2 then
         local showing=reads
@@ -316,8 +388,12 @@ for _,scenario in {
     check(not info.via and not info.via3 and not info.drops and offer.pickup.slot~=offer.dest.slot,"one pickup and one drop")
     check(credits==paid and info.surge==demand.at(demand.current(),offer.pickup).rate,"locked local quote")
     if source=="Street" then
-        check(preview and preview.visible and not preview.deleted and preview.polls>=2 and preview.pins==1,"tracked arrival and one pin release")
-        check(#roster==1 and roster[1]==preview.ped and not seatOf[preview.ped] and not releases[preview.ped],"only the lead waits before acceptance")
+        check(preview and preview.visible and #roster==n and forbidden==0,"actual Street walkers only")
+        for _,ped in crowd do
+            local guard=cleanup.guard(ped)
+            check(table.find(roster,ped) and actors[ped].claims==1 and guard and guard.ambient
+                and not seatOf[ped] and not releases[ped],"guard each waiting walker without replacement")
+        end
     else
         check(not preview and #roster==0,"App and Stand remain actor-free until acceptance")
     end
@@ -332,7 +408,7 @@ for _,scenario in {
         Offer.respond(offer,"accept")
         frame()
         check(not Ride.trip() and not Offer.pending() and not native.hasFare(),"moving cab cannot accept a stale hail")
-        check(releases[preview.ped]==1 and not seatOf[preview.ped] and not preview.deleted,"withdrawn lead released once")
+        check(releases[preview.ped]==1 and not seatOf[preview.ped] and forbidden==0,"withdrawn lead released once")
         check(credits==paid and Stats.now.declined==declines and Ride.on_shift(),"drive-away safe withdrawal")
         continue
     end
@@ -418,7 +494,7 @@ for _,scenario in {
     check(calls[#calls]==(if refuse then "cancel" else "accepted"),"Maria confirms response")
     if refuse then
         check(not job and not Offer.pending() and credits==paid and #roster==1,"refusal no payment or replacement")
-        check(releases[preview.ped]==1 and not seatOf[preview.ped] and not preview.deleted,"visible lead handed back once")
+        check(releases[preview.ped]==1 and not seatOf[preview.ped] and forbidden==0,"visible lead handed back once")
         check(Stats.now.declined==declines and Ride.on_shift(),"refusal preserves shift")
         continue
     end
@@ -445,7 +521,15 @@ for _,scenario in {
         end
     end
     if source=="App" then drive(pickup) end
+    if scenario[5]=="vanish" then actors[crowd[3]].gone=true end
     for _=1,350 do if job.phase=="ride" or not Ride.trip() then break end frame() end
+    if scenario[5]=="vanish" then
+        actualFare.tick(.1)
+        check(not Ride.trip() and credits==paid and job.record.row.total==0,"lost Street companion cancels without payment")
+        check(#roster==3 and forbidden==0 and not cleanup.pending(job.ticket),"no replacement or stale claim")
+        check(releases[crowd[1]]==1 and releases[crowd[2]]==1 and not releases[crowd[3]],"only remaining walkers released")
+        continue
+    end
     if blockedRider then
         check(not Ride.trip() and #roster==3 and credits==paid and job.record.row.total==0,"failed trio never paid")
         for _,ped in roster do check(releases[ped]==1,"failed party release once") end
@@ -459,6 +543,10 @@ for _,scenario in {
         if slot==5609 then check(goals.walk2 and seatOf.walk2~=nil and roster[3]=="C","two walkers with one fallback") end
     end
     if source=="Street" then
+        for _,ped in crowd do
+            check(actors[ped].claims==1 and seatOf[ped]~=nil and cleanup.matches(ped,cab,job.ticket)
+                and cleanup.guard(ped).ambient,"original Street party boarded on one confirmed ticket")
+        end
         check(job.fare==preview.ped and seatOf[preview.ped]~=nil and not releases[preview.ped],"same lead seated without replacement")
     end
     check((job.localLead==true)==(source~="App"),"checked local lead for every curb pickup")
@@ -481,98 +569,92 @@ for _,scenario in {
     for _,ped in roster do check(exits[ped]==1 and releases[ped]==1,"one exit and release per rider") end
     print("taxi",source,"to payment",checks,"checks",info.pax,"riders")
 end
--- Cancel after submission. A late result must be drained without revealing
--- or seating the rider, even though another driver can be at the curb.
-local passenger=require("rydeme/passengers/manager")
-preview=nil
+-- Exercise the production selector and handoff independently of route timing.
+passenger.streetStart=startStreet
+group.draw,group.taxiSize=draw,size
 point={x=marker.x-3,y=marker.y-65,z=marker.z}
 do
-    local donor=require("rydeme/passengers/donor")
-    local pilot=require("rydeme/passengers/pilot")
-    local previous,held,begin=peds.passer_by,donor.get,pilot.begin
-    local radius
-    peds.passer_by=function(x,y,z,r) radius=r return nil end
-    donor.get=function() return nil end
-    pilot.begin=function() error("unexpected standalone wardrobe spawn") end
-    local emptyLead=passenger.streetStart(cab,marker)
-    check(emptyLead and passenger.streetTick(emptyLead,point)=="blocked" and radius==100 and not preview,"no donor means no hail")
-    peds.passer_by,donor.get,pilot.begin=previous,held,begin
-end
-local pendingLead=passenger.streetStart(cab,marker)
-check(pendingLead and passenger.streetTick(pendingLead,point)=="busy" and preview,"submit tracked lead")
-passenger.streetCancel(pendingLead)
-check(preview.polls==1 and preview.pins==0 and not preview.visible,"pending request retained")
-check(not passenger.streetStart(cab,marker),"no concurrent request during cancellation")
-U.clock+=0.2
-passenger.streetDrain(false)
-passenger.streetDrain(false)
-check(preview.deletions==1 and preview.pins==1 and not preview.visible and not releases[preview.ped],"late hidden result disposed once")
-check(not require("rydeme/passengers/cleanup").guard(preview.ped) and not seatOf[preview.ped],"late result owns no seat or claim")
--- A failed delete can leave an invisible tracked ped alive. A retry must
--- recheck the exact guard, mission ownership, visibility and vehicle seats.
-for _,failure in {"no-op","throw","delayed","lost","reused","occupied","visible","persistent"} do
-    preview=nil
-    local t=passenger.streetStart(cab,marker)
-    check(t and passenger.streetTick(t,point)=="busy","next invitation after cleanup")
-    passenger.streetCancel(t)
-    local ped=preview.ped
-    local cleanup=require("rydeme/passengers/cleanup")
-    local previous,attempts=vise.native.call,0
-    vise.native.call=function(k,s,a,...)
-        if k=="ENTITY::DELETE_ENTITY" and buffer.readstring(a,0,16)==ped then
-            attempts+=1
-            if failure=="persistent" then return end
-            if attempts==1 then
-                if failure=="throw" then error("temporary delete failure") end
-                return
-            end
-        elseif attempts>0 and k=="ENTITY::IS_ENTITY_A_MISSION_ENTITY" and a==ped and failure=="lost" then
-            return false
+    local function prepare(count)
+        for _,t in {roster,positions,seatOf,occupants,releases,goals} do table.clear(t) end
+        walkers(marker.wait,count)
+    end
+    local function invite()
+        local token=passenger.streetStart(cab,marker)
+        check(token~=nil,"start a new ambient search")
+        local state=passenger.streetTick(token,point)
+        if state=="busy" then
+            U.clock+=.6
+            state=passenger.streetTick(token,point)
         end
-        return previous(k,s,a,...)
+        return token,state
     end
-    U.clock+=0.2
-    passenger.streetDrain(false)
-    U.clock+=0.2
-    passenger.streetDrain(false)
-    check(attempts==1 and cleanup.guard(ped) and preview.pins==1,"deletion grace period and single pin release")
-    if failure=="delayed" then
-        passenger.streetDrain(true)
-        check(attempts==1,"unload respects asynchronous deletion")
-        preview.deleted=true
+    for _,reason in {"empty","mission","hidden","PED::IS_PED_DEAD_OR_DYING","PED::IS_PED_A_PLAYER",
+        "PED::IS_PED_IN_ANY_VEHICLE","PED::IS_PED_IN_COMBAT","PED::IS_PED_FLEEING",
+        "PED::IS_PED_RAGDOLL","PED::IS_PED_USING_ANY_SCENARIO","unreadable","outside","otherFloor","claimFailed"} do
+        prepare(if reason=="empty" then 0 else 1)
+        if reason=="mission" then preview.mission=true
+        elseif reason=="hidden" then preview.visible=false
+        elseif reason=="unreadable" then preview.unreadable="PED::IS_PED_IN_COMBAT"
+        elseif reason=="outside" then positions[preview.ped].x+=11
+        elseif reason=="otherFloor" then positions[preview.ped].z+=4
+        elseif reason=="claimFailed" then preview.refuse=true
+        elseif preview then preview.flags[reason]=true end
+        local token,state=invite()
+        passenger.streetCancel(token)
+        check(state=="blocked" and #roster==0 and not next(releases),"no claim or substitute: "..reason)
+        if preview then
+            check(not cleanup.guard(preview.ped) and (reason=="claimFailed" or not preview.claims),"unsafe actor untouched: "..reason)
+        end
     end
-    if failure=="reused" then
-        cleanup.forget(ped)
-        cleanup.claim(ped,cab,preview.model,{id=999})
+    for _,mode in {"stationary","opposite","distant","duplicate","unsafe"} do
+        prepare(2)
+        if mode=="stationary" then preview.dx=0 actors[crowd[2]].dx=0
+        elseif mode=="opposite" then actors[crowd[2]].dx=-.65
+        elseif mode=="distant" then positions[crowd[2]].x+=3
+        elseif mode=="duplicate" then crowd[2]=crowd[1]
+        else actors[crowd[2]].flags["PED::IS_PED_FLEEING"]=true end
+        local token,state=invite()
+        check(state=="ready" and #token.members==1 and #roster==1,"no false group: "..mode)
+        passenger.streetCancel(token)
+        passenger.streetCancel(token)
+        check(releases[roster[1]]==1 and not cleanup.guard(roster[1]),"single handoff after repeated cancellation")
     end
-    if failure=="occupied" then seatOf[ped],occupants[1]=1,ped end
-    if failure=="visible" then preview.visible=true end
-    U.clock+=1
-    passenger.streetDrain(false)
-    if failure=="no-op" or failure=="throw" then
-        check(attempts==2 and preview.deletions==1,"retry an ineffective delete: "..failure)
-    elseif failure=="persistent" then
-        for _=1,60 do U.clock+=1 passenger.streetDrain(false) end
-        check(attempts>=2 and attempts<15 and cleanup.guard(ped),"persistent delete failures are paced")
-    else
-        check(attempts==1,"no unsafe second delete: "..failure)
+    for capacity=0,2 do
+        prepare(3)
+        for seat=capacity,2 do occupants[seat]="unrelated" end
+        local token,state=invite()
+        check(#roster==capacity and (if capacity==0 then state=="blocked" else state=="ready"
+            and #token.members==capacity),"reserve only free seats before offer")
+        passenger.streetCancel(token)
+        for _,ped in roster do check(releases[ped]==1,"release seat-limited walkers") end
     end
-    if failure=="reused" then
-        check(cleanup.guard(ped).ticket.id==999,"never release another ticket's guard")
-        cleanup.forget(ped)
+    prepare(2)
+    actors[crowd[2]].refuse=true
+    local partial,status=invite()
+    check(status=="blocked" and releases[crowd[1]]==1 and not releases[crowd[2]]
+        and not cleanup.pending(partial.ticket),"failed companion claim unwinds only owned pedestrians")
+    prepare(1)
+    local changing=passenger.streetStart(cab,marker)
+    check(passenger.streetTick(changing,point)=="busy","first observation never claims")
+    U.clock+=.4
+    check(passenger.streetTick(changing,point)=="busy" and #roster==0,"wait for two spaced observations")
+    preview.model="0x11CE72690BB236BC"
+    U.clock+=.2
+    check(passenger.streetTick(changing,point)=="blocked" and not preview.claims,"reused handle rejected")
+    prepare(3)
+    local token,state=invite()
+    check(state=="ready" and #token.members==3 and #roster==3,"three walkers observed moving together")
+    actors[crowd[2]].gone=true
+    check(not passenger.streetValid(token),"lost companion invalidates invitation")
+    passenger.streetCancel(token)
+    for _,ped in crowd do
+        check(not cleanup.guard(ped) and (actors[ped].gone or releases[ped]==1),"aborted group releases verified walkers")
     end
-    if failure=="occupied" or failure=="visible" or failure=="persistent" then
-        check(cleanup.guard(ped),"unresolved actor remains guarded")
-        local nextHail=passenger.streetStart(cab,marker)
-        check(nextHail,"one stuck actor cannot monopolize street dispatch: "..failure)
-        passenger.streetCancel(nextHail)
-        preview.deleted=true
-        seatOf[ped],occupants[1]=nil,nil
-        U.clock+=12
-        passenger.streetDrain(false)
-    end
-    check(not cleanup.guard(ped) and not releases[ped] and preview.pins==1,"drain releases only our guard")
-    vise.native.call=previous
+    local j={info={taxiSource="Street",kind="Group",pax=2},ordinal=2,cab=cab,spot=marker.wait,tries=0}
+    check(not passenger.make_fare(j) and not j.fare and #roster==3,"missing companion cannot enter passenger fallback")
+    check(forbidden==0,"no Street creation, deletion or relocation")
+    table.clear(crowd)
+    preview=nil
 end
 do
     local p=require("rydeme/passengers/peds")
@@ -596,4 +678,4 @@ do
 end
 unload()
 check(credits==9 and not next(roads),"clean unload")
-print("taxi flow including tracked hail, refusal, drive-away and late cleanup",checks,"checks")
+print("taxi flow including ambient hail, refusal, drive-away and group cleanup",checks,"checks")

@@ -212,6 +212,41 @@ function M.matchRank(model:string, info:any, exclude:string?, other:string?):num
     return rank
 end
 
+-- Street borrows ordinary pedestrians only. Never interrupt a scenario,
+-- even for a visitor who could otherwise wait at a taxi stand.
+local nobody=string.rep("\0",16)
+function M.streetSafe(ped:string):boolean
+    return flag("ENTITY::IS_ENTITY_A_PED","h->b",ped)
+        and flag("PED::IS_PED_HUMAN","h->b",ped)
+        and flag("ENTITY::IS_ENTITY_VISIBLE","h->b",ped)
+        and negative("PED::IS_PED_A_PLAYER","h->b",ped)
+        and negative("PED::IS_PED_DEAD_OR_DYING","h,b->b",ped,true)
+        and negative("PED::IS_PED_IN_COMBAT","h,h->b",ped,nobody)
+        and negative("PED::IS_PED_FLEEING","h->b",ped)
+        and negative("PED::IS_PED_RAGDOLL","h->b",ped)
+        and negative("PED::IS_PED_USING_ANY_SCENARIO","h,b->b",ped,false)
+end
+
+function M.streetWalkers(q:any,info:any)
+    local list,seen={},{}
+    local scan=M.scan(q.x,q.y,q.z,10,M.PED_TYPE)
+    if scan.err then return list end
+    for _,ped in scan.handles do
+        if seen[ped] or Cleanup.guard(ped) or Cleanup.owner(ped) or table.find(recent,ped) then continue end
+        seen[ped]=true
+        local ok,x,y,z=H.entity_coords(ped)
+        if not ok or type(x)~="number" or type(y)~="number" or type(z)~="number" then continue end
+        local d=(x-q.x)^2+(y-q.y)^2
+        if not (d<=100 and math.abs(z-q.z)<=1.5) then continue end
+        local read,m=pcall(vise.native.call,"ENTITY::GET_ENTITY_MODEL","h->u64",ped)
+        if read and type(m)=="string" and M.matchRank(m,info,nil,nil)<99 and M.ordinary(ped) and M.streetSafe(ped) then
+            table.insert(list,{ped=ped,model=m,spot={x=x,y=y,z=z},d=d})
+        end
+    end
+    table.sort(list,function(a,b) return a.d<b.d end)
+    return list
+end
+
 -- A stand can borrow an actual walker, never an actor owned by another script.
 function M.standWalker(q,info,exclude,other)
     local nobody=string.rep("\0",16)

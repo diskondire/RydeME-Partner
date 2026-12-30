@@ -21,7 +21,10 @@ function Party.release(ped,cab)
     Board.forget(ped)
     Walk.forget(ped)
     if U.exists(ped) then
-        U.call("TASK::CLEAR_PED_TASKS","h,b->",ped,false)
+        local guard=Cleanup.guard(ped)
+        if not guard or not guard.street or Cleanup.location(ped,cab)=="outside" then
+            U.call("TASK::CLEAR_PED_TASKS","h,b->",ped,false)
+        end
         Fare.release(ped,if U.exists(cab) then cab else nil,nil,nil,nil,nil,true)
     else Fare.lost(ped) end
 end
@@ -363,6 +366,16 @@ local function beginParty(j)
     return p
 end
 
+-- Street arrives with all actors accounted for. Reuse the boarding and
+-- seat assignment logic without requesting a single pavement placement.
+function Party.street(j,seats)
+    local p=beginParty(j)
+    if j.info.pax==3 then table.insert(p.members,companion(j,3)) end
+    while #seats>j.info.pax do table.remove(seats) end
+    p.holds=seats
+    return p.members
+end
+
 -- Reserve the full manifest before any actor is requested. As each
 -- handle arrives Pilot.reserve binds it to its share of this seat list.
 function Party.plan(j,at)
@@ -420,6 +433,7 @@ end
 -- The lead's candidate can move when its walk resolves. Until then, only
 -- probe the two sides. All walking requests share Nav.ask's native rate limit.
 function Party.prepare(j,at)
+    if j.info.taxiSource=="Street" then return end
     local anchor=j.spot or j.spot_cand
     if not anchor or (j.info.pax or 0)<3 or U.distance(at,j.pickup)>C.approach then return end
     local p=j.party or beginParty(j)
@@ -542,7 +556,14 @@ function Party.tick(j,at,inCab,dt,make,find,keep)
     end
     local speed,near=p.speed,p.near
     local parked=inCab and speed<1 and near
-    acquire(j,p,at,parked,dt,make,find)
+    if j.info.taxiSource=="Street" then
+        if not p.holds or #p.members~=j.info.pax then return "blocked" end
+        for _,r in p.members do
+            if not r.fare or not Cleanup.matches(r.fare,j.cab,j.ticket) then return "lost" end
+        end
+    else
+        acquire(j,p,at,parked,dt,make,find)
+    end
     if p.appearanceFailed then return "blocked" end
     if p.placementV2 and not p.allReady and #p.members==j.info.pax and p.members[#p.members].fare then
         p.allReady=U.clock

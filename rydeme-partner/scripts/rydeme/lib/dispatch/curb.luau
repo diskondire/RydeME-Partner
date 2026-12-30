@@ -178,7 +178,7 @@ function M.tick(sh,dt)
             local state,ped=Passenger.streetTick(r.lead,at)
             if state=="busy" then return true end
             if state~="ready" or not ped then M.clear(sh) return false end
-            -- Failed searches/spawns cost just one scan. Only a visible
+            -- An empty sidewalk costs just one scan. Only a visible
             -- rider consumes the zone's cooldown.
             sh.hailAt=now+hailInterval(sh,at,r.origin.residential or r.origin.home)
             sh.cruiseUntil=nil

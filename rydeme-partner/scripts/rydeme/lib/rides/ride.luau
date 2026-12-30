@@ -804,7 +804,8 @@ end
 -- identity, safety, vehicle, service eligibility and actual seat capacity.
 local function validOffer(sh:Shift,p:Plan):boolean
     return shift==sh and sh.offered==p and not dismissed and Seat.sits and current_cab()==sh.cab
-        and Context.donorOK(p,passengerSource(p.airport)) and Tiers.valid(sh.cab,p.quote,nil,true)
+        and (if p.streetLead then Passenger.streetValid(p.streetLead) else Context.donorOK(p,passengerSource(p.airport)))
+        and Tiers.valid(sh.cab,p.quote,nil,true)
         and (p.kind=="Solo" or Group.capacity(sh.cab)>=p.info.pax)
 end
 
@@ -1164,8 +1165,9 @@ local function shift_tick(dt: number)
         if origin then
             local quote=Tiers.choose(Tiers.check(sh.cab,true))
             local seats=Group.capacity(sh.cab)
-            local kind=if seats>=2 then Group.draw("RydeTaxi",Stats.now,math.random()) else "Solo"
-            local n=Group.taxiSize(kind,seats,math.random())
+            local kind=if lead then (if #lead.members>1 then "Group" else "Solo")
+                elseif seats>=2 then Group.draw("RydeTaxi",Stats.now,math.random()) else "Solo"
+            local n=if lead then #lead.members else Group.taxiSize(kind,seats,math.random())
             local plan=if n then Context.taxi(position(sh.cab),quote,origin,kind,n,draw_wish) else nil
             if plan then
                 plan.streetLead=lead
@@ -1386,6 +1388,14 @@ local function step(j: Job, dt: number)
     if j.appearanceFailed then
         group_abort(j,"Passenger recovery exhausted")
         return
+    end
+    if j.info.taxiSource=="Street" and j.phase~="leave" then
+        for _,ped in Group.roster(j) do
+            if not Cleanup.matches(ped,j.cab,j.ticket) then
+                group_abort(j,"Street passenger unavailable")
+                return
+            end
+        end
     end
     local verified,action=Pilot.watch(j)
     if not verified then
@@ -2547,7 +2557,10 @@ function M.shift_tick(dt: number)
         end
         local j=job
         local groupPickup=j and j.info.kind=="Group" and not j.dest and j.phase~="board"
-        Donor.tick(sh.cab, dt,groupPickup==true)
+        if not ((sh.curb and sh.curb.lead) or (sh.choosing and sh.choosing.streetLead)
+            or (sh.offered and sh.offered.streetLead) or (j and j.info.taxiSource=="Street")) then
+            Donor.tick(sh.cab, dt,groupPickup==true)
+        end
     end
 end
 
