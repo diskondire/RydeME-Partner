@@ -212,7 +212,7 @@ function M.settleRepair(cab:string,pay:(number)->boolean):boolean
 end
 function M.returnRental(cab:string):boolean
     local r=rental
-    if not r or r.cab~=cab or r.driver~=Profiles.id then return false end
+    if not r or not r.started or r.paying or r.cab~=cab or r.driver~=Profiles.id then return false end
     if r.settling or (r.bill or 0)>0 or M.repairDue(cab)>0 or not fitted(r) then return false end
     rental=nil
     return true
@@ -220,7 +220,7 @@ end
 -- Block competing requests before scanning stock. The winning request may still
 -- own a desk or preparation task when it reaches registration.
 function M.canReserve():boolean
-    return not rental and not Hub.app and not Hub.pendingLock and not Hub.task and not Hub.open and not Hub.menu
+    return not rental and not Hub.refund and not Hub.paymentLocked and not Hub.app and not Hub.pendingLock and not Hub.task and not Hub.open and not Hub.menu
 end
 
 -- Session lease. Only hub reservations can start a clock.
@@ -234,7 +234,7 @@ local Fleet={
 }
 function M.registerHubRental(task:any):boolean
     -- Only lease cleanup may release an existing cab, never another checkout.
-    if rental or not task or not task.done or task.status~="ready" or type(task.entity)~="string" then return false end
+    if rental or Hub.refund or Hub.paymentLocked or not task or not task.done or task.status~="ready" or type(task.entity)~="string" then return false end
     local v=Cabs.inspect(task.entity)
     if v.reason or not v.taxiFit then return false end
     local _,body=Condition.inspect(task.entity)
@@ -437,7 +437,47 @@ local function claimReturnEntity(entity:string):boolean
     local ok,result=U.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY","h,b,b->",entity,true,false)
     return ok and result~=false and missionOwned(entity)
 end
-local function register(cab:string,row:any,spawned:boolean,waiver:boolean?):boolean
+local COLLECTION_FEE=100
+local paymentLocked="Payment not confirmed. Check your balance."
+-- An unchanged balance permits an explicit retry. An unreadable or
+-- unexpected balance must never cause a second debit or refund.
+local function authorized(r:any,delta:number):boolean
+    return (r==rental or (r==Hub.refund and delta==r.prepaid)) and r.driver==Profiles.id
+        and not r.uncertain and (not r.revision or r.revision==Profiles.revision(r.driver))
+end
+local function transfer(r:any,delta:number):boolean
+    if r.paying or not authorized(r,delta) then return false end
+    if Profiles.dev() then return true end
+    -- Lock before even the first read. Native callbacks must not re-enter
+    -- the same checkout, refund or bill with the old balance.
+    r.paying=true
+    local bank=0x545AA73A
+    if not Stats.current(r.generation) or not authorized(r,delta) then r.paying=false return false end
+    local ok,before=U.call("VISE::_ADD_CASH","u32,i64->i64",bank,0)
+    if not ok or type(before)~="number" or not (before>=0 and before<=999999999)
+        or before+delta<0 or before+delta>999999999 or not Stats.current(r.generation)
+        or not authorized(r,delta) then r.paying=false return false end
+    U.call("VISE::_ADD_CASH","u32,i64->i64",bank,delta)
+    if not Stats.current(r.generation) or not authorized(r,delta) then
+        r.uncertain,r.paying=true,false
+        return false
+    end
+    local read,after=U.call("VISE::_ADD_CASH","u32,i64->i64",bank,0)
+    r.paying=false
+    if read and after==before+delta then return true end
+    if not read or after~=before then r.uncertain=true end
+    return false
+end
+local function debit(r:any,amount:number):boolean
+    if amount~=r.rate and amount~=REPAIR_FEE and amount~=COLLECTION_FEE then return false end
+    if not transfer(r,-amount) then return false end
+    if not Profiles.dev() then
+        U.log(string.format("Rental debit verified / %s / %s / $%d",r.name or r.model,if amount==REPAIR_FEE then "repair" elseif amount==COLLECTION_FEE then "collection" else "rent",amount))
+    end
+    return true
+end
+
+local function register(cab:string,row:any,spawned:boolean,waiver:boolean?):(boolean,string?)
     if U.model_of(cab)~=row.model then return false end
     if not M.registerHubRental({entity=cab,status="ready",done=true,waiver=waiver}) then return false end
     local r:any=rental
@@ -447,6 +487,21 @@ local function register(cab:string,row:any,spawned:boolean,waiver:boolean?):bool
         rental=nil
         return false
     end
+    -- A remote request is free. Only a verified, unlocked vehicle can
+    -- become a paid reservation. Never try an alternate after a bank call.
+    r.started=false
+    r.revision=Profiles.revision(r.driver)
+    if not debit(r,r.rate) then
+        if restoreKeys(r)==false then Hub.pendingLock=r end
+        rental=nil
+        if r.uncertain then
+            Hub.paymentLocked=true
+            U.log("Rental checkout / debit unconfirmed, further reservations blocked")
+            return false,paymentLocked
+        end
+        return false,"Rental payment failed. Check your balance."
+    end
+    r.prepaid,r.rentPaid=r.rate,r.rate
     if Hub.pendingLock and Hub.pendingLock.cab==cab then Hub.pendingLock=nil end
     -- Only a verified, non-mission yard vehicle may be claimed at checkout.
     if not spawned then
@@ -455,12 +510,12 @@ local function register(cab:string,row:any,spawned:boolean,waiver:boolean?):bool
             r.claimed=claimReturnEntity(cab)
         end
     end
-    r.epoch,r.generation=Profiles.epoch,Stats.generation()
-    r.seconds,r.bill,r.started=0,0,false
+    r.epoch=Profiles.epoch
     r.untilAt=U.clock+120
     Hub.mark=true
     require("rydeme/locations/marks").second(U.position(cab),require("rydeme/locations/marks").NAME_CAB)
     U.log("Rental issued / "..row.name.." / "..row.model)
+    receipt("RydeTaxi rental",r.rate,"First 30 minutes paid. Refund before pickup.")
     message("Get in the marked "..row.name.." within two minutes.")
     closeHub()
     return true
@@ -481,7 +536,16 @@ local function pollSpawn(dt:number,allowed:boolean)
         elseif not Hub.abandon and U.clock<Hub.fitAt then return true
         elseif not Hub.abandon and Hub.spawnModel==Fleet[1].model and Cabs.taxiFit(c,Fleet[1].model) then
             local ok,drive=U.call("VEHICLE::IS_VEHICLE_DRIVEABLE","h,b->b",c,false)
-            if ok and drive and register(c,Fleet[1],true,Hub.spawnCover) then Hub.task=nil return true end
+            if ok and drive then
+                local issued,why=register(c,Fleet[1],true,Hub.spawnCover)
+                if issued then Hub.task=nil return true end
+                if why then
+                    handback(c)
+                    Hub.task=nil
+                    message(why)
+                    return true
+                end
+            end
         end
         handback(c)
     end
@@ -511,6 +575,44 @@ local function releaseLease(r:any)
     if (r.spawned or r.claimed) and U.model_of(r.cab)==r.rawModel then handback(r.cab) end
     rental=nil
     closeHub()
+end
+
+-- The credit belongs to the original profile and save, independently of
+-- whether the taxi still exists. Release the vehicle even on a failed credit.
+local function refund(r:any,reason:string):string
+    if not r or r.started or r.driver~=Profiles.id or r.prepaid~=r.rate or r.paying
+        or (r~=rental and r~=Hub.refund) then return "Reservation no longer available" end
+    if r.uncertain then return paymentLocked end
+    local amount=r.prepaid
+    if r==rental then
+        r.paying=true
+        Hub.refund=r
+        releaseLease(r)
+        r.paying=false
+    end
+    if not transfer(r,amount) then
+        if r.uncertain then
+            Hub.paymentLocked=true
+            U.log("Rental refund unconfirmed / do not retry")
+            return paymentLocked
+        end
+        U.log("Rental refund pending / original driver and save required")
+        return "Refund pending. Retry in Rentals."
+    end
+    r.prepaid,Hub.refund=nil,nil
+    local result=if Profiles.dev() then "Simulated refund." else "$"..amount.." refunded."
+    U.log("Rental reservation / "..reason.." "..result)
+    require("rydeme/notifications/journal").message("RydeTaxi refund",reason.." "..result)
+    return reason.." "..result
+end
+
+local function unavailable(r:any)
+    if r.started then
+        releaseLease(r)
+        message("Rental ended. Your taxi is no longer available.")
+    else
+        message(refund(r,"Taxi unavailable."))
+    end
 end
 
 -- Local UAT only. A test changes this lease's next bill, never the debit path.
@@ -551,29 +653,9 @@ function M.rentalTime(dt:number,driving:boolean):boolean
     return true
 end
 
-local COLLECTION_FEE=100
-local function debit(r:any,amount:number):boolean
-    if r~=rental or r.driver~=Profiles.id or r.uncertain or r.paying or (amount~=r.rate and amount~=REPAIR_FEE and amount~=COLLECTION_FEE) then return false end
-    if Profiles.dev() then return true end
-    if not Stats.current(r.generation) then return false end
-    local bank=0x545AA73A
-    local ok,before=U.call("VISE::_ADD_CASH","u32,i64->i64",bank,0)
-    if not ok or type(before)~="number" or before<amount or before>999999999 then return false end
-    r.paying=true
-    U.call("VISE::_ADD_CASH","u32,i64->i64",bank,-amount)
-    local read,after=U.call("VISE::_ADD_CASH","u32,i64->i64",bank,0)
-    r.paying=false
-    if read and after==before-amount then
-        U.log(string.format("Rental debit verified / %s / %s / $%d",r.name or r.model,if amount==REPAIR_FEE then "repair" elseif amount==COLLECTION_FEE then "collection" else "rent",amount))
-        return true
-    end
-    if not read or after~=before then r.uncertain=true end
-    return false
-end
-
 function M.payRental():boolean
     local r:any=rental
-    if not r or r.driver~=Profiles.id or r.bill~=r.rate or not fitted(r) or not debit(r,r.rate) then return false end
+    if not r or r.paying or r.driver~=Profiles.id or r.bill~=r.rate or not fitted(r) or not debit(r,r.rate) then return false end
     r.bill=0
     r.rentPaid=(r.rentPaid or 0)+r.rate
     receipt("RydeTaxi rental",r.rate,"Next charge in 30 minutes of driving.")
@@ -763,13 +845,17 @@ end
 local function click(action:string,site:any,r:any,held:string?)
     local H=require("vise_helpers")
     if action=="Reserve" then
+        if Hub.paymentLocked or Hub.refund then closeHub() message(if Hub.paymentLocked then paymentLocked else "Refund pending. Retry in Rentals.") return end
         if rental or Hub.task or not Fleet[Hub.index] then return end
         local item=Hub.stock[Hub.index]
         if item then
             for _,choice in {item,Hub.alternates[Hub.index]} do
                 local pos=U.position(choice.cab)
-                if choice.cab~=held and pos and U.distance(pos,site)<=56 and usable(choice.cab,Fleet[Hub.index].model)
-                    and register(choice.cab,Fleet[Hub.index],false,Hub.cover) then return end
+                if choice.cab~=held and pos and U.distance(pos,site)<=56 and usable(choice.cab,Fleet[Hub.index].model) then
+                    local issued,why=register(choice.cab,Fleet[Hub.index],false,Hub.cover)
+                    if issued then return end
+                    if why then closeHub() message(why) return end
+                end
             end
         elseif Hub.index==1 then
             local x,y,z,heading=bay(site)
@@ -882,10 +968,10 @@ local function desk(action:string,site:any,r:any)
     local rows:any={text,"Back"}
     if not r then
         local price=Fleet[Hub.index].rate
-        rows[1]=text.."  $"..price.." / 30 min"
-        rows[2]="With waiver  $"..M.coveredRate(price).." / 30 min"
+        rows[1]="Pay $"..price.." now  /  "..Fleet[Hub.index].name
+        rows[2]="Pay $"..M.coveredRate(price).." now  /  With waiver"
         rows[3]="Back"
-        message("The waiver covers repairs at 50-84% body health. Otherwise repairs cost $250.")
+        message("First 30 min prepaid. Cancel before pickup for refund. Waiver covers 50-84% body.")
     end
     if Profiles.dev() then message("Test mode. No money will be deducted.") end
     showMenu(rows,1)
@@ -1150,6 +1236,9 @@ local function collectTick(stop:boolean)
 end
 
 function M.hubUnload()
+    if rental and not rental.started and not rental.entered and not rental.paying then
+        M.cancelReservation()
+    end
     stopRoad(rental,nil)
     returnObjective(nil)
     collectTick(true)
@@ -1160,6 +1249,7 @@ function M.hubUnload()
 end
 
 function M.requestRental(index:number,model:string,waiver:boolean?):string
+    if Hub.paymentLocked then return paymentLocked end
     if not M.canReserve() then return "Rental already in progress" end
     if not Fleet[index] or Fleet[index].model~=model then return "Select the vehicle again" end
     closeHub()
@@ -1173,16 +1263,13 @@ function M.cancelRequest()
 end
 
 function M.cancelReservation():string
+    if Hub.refund then return refund(Hub.refund,"Reservation cancelled.") end
     local r=rental
-    if not r or r.driver~=Profiles.id or r.started or r.entered then return "Reservation no longer available" end
+    if not r or r.driver~=Profiles.id or r.started or r.entered or r.paying then return "Reservation no longer available" end
     local H=require("vise_helpers")
     local ped=H.player_ped()
     if not ped or H.current_vehicle(ped)==r.cab then return "Already inside the taxi" end
-    -- Leave the parked taxi as issued. Do not call restoreKeys or collect.
-    r.previousLock=nil
-    releaseLease(r)
-    U.log("Rental cancelled before entry / no charge")
-    return "Reservation cancelled. You were not charged."
+    return refund(r,"Reservation cancelled.")
 end
 
 local function insideBay(pos:any):(boolean,any)
@@ -1285,6 +1372,7 @@ local function hubTick(dt:number,offline:boolean,busy:boolean)
     local context=require("rydeme/dispatch/context")
     if not context.taxiHub then return end
     local r:any=rental
+    if not r and (Hub.refund or Hub.paymentLocked) then return end
     if not r and not Hub.app and not Hub.open and not Hub.prompt and not Hub.task and (not offline or U.clock<Hub.scanAt) then return end
     Hub.scanAt=U.clock+0.3
     local ped=H.player_ped()
@@ -1356,10 +1444,10 @@ local function hubTick(dt:number,offline:boolean,busy:boolean)
         if r.driver~=Profiles.id then
             r.atWheel=false
             stopRoad(r,nil)
-            if not r.started and U.clock>=r.untilAt then releaseLease(r) else unmark() closeHub() end
+            unmark() closeHub()
             return
         end
-        if not U.exists(r.cab) then releaseLease(r) return end
+        if not U.exists(r.cab) then unavailable(r) return end
         if r.verifying then
             if U.model_of(r.cab)==r.rawModel then finishRepair(r) end
             closeHub()
@@ -1376,8 +1464,7 @@ local function hubTick(dt:number,offline:boolean,busy:boolean)
             if (current and current~=r.rawModel) or (ok and dead==true) then
                 r.previousLock=nil
                 U.log("Rental ended / destroyed or replaced taxi")
-                releaseLease(r)
-                message("Rental ended. Your taxi is no longer available.")
+                unavailable(r)
                 return
             end
             -- Keep cheap identity/liveness checks running. The kit native can
@@ -1425,18 +1512,17 @@ local function hubTick(dt:number,offline:boolean,busy:boolean)
             r.keysAt=U.clock+1
             local ok,empty=U.call("VEHICLE::IS_VEHICLE_SEAT_FREE","h,i32->b",r.cab,-1)
             if ok and empty and not giveKeys(r,true) and not r.started then
-                releaseLease(r) message("Unable to unlock the taxi. You were not charged.") return
+                message(refund(r,"Unable to unlock taxi.")) return
             end
         end
         if not r.started then
             if driving then
                 unmark()
                 closeHub()
-                r.started=true
-                message("Rent is $"..r.rate.." every 30 minutes of driving.")
+                r.started,r.prepaid=true,nil
+                message("Next $"..r.rate.." payment in 30 minutes of driving.")
             elseif U.clock>=r.untilAt or not offline then
-                releaseLease(r)
-                message("Reservation expired. You were not charged.")
+                message(refund(r,"Reservation expired."))
                 return
             end
         else
@@ -1520,6 +1606,14 @@ function M.rentalSummary():any
     if Hub.app and Hub.app.index~=1 then office=context.taxiHub end
     local spec:any={fleet=Fleet,service="RydeTaxi",location=office.label,destination=office,
         rate=if r then r.rate elseif Hub.app then Fleet[Hub.app.index].rate else Fleet[1].rate,minutes=Hub.period/60,minimum=RENTAL_MIN_BODY,repair=REPAIR_FEE}
+    if Hub.refund then
+        local due=Hub.refund
+        if due.driver~=Profiles.id then spec.otherDriver=true return spec end
+        spec.refundPending,spec.uncertain,spec.canCancel=due.prepaid,due.uncertain,not due.uncertain
+        spec.vehicle,spec.rate,spec.remaining,spec.bill=due.name,due.rate,0,0
+        return spec
+    end
+    if Hub.paymentLocked then spec.uncertain=true end
     if Hub.app or Hub.task then
         spec.waiver=if Hub.app then Hub.app.waiver else Hub.spawnCover
         if spec.waiver then spec.rate=M.coveredRate(spec.rate) end

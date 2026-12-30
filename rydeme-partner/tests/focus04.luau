@@ -142,6 +142,7 @@ for _,arrows in {{37,38,39,40},{"DPAD_LEFT","DPAD_UP","DPAD_RIGHT","DPAD_DOWN"}}
         check(not lines.Sojourn and not lines["Route to hub"],"fleet hidden before choosing service")
         press("select","Reserve taxi")
         check(lines.Sojourn and lines["Taxi yard"] and lines["Repair fee"],"rental terms and first vehicle")
+        check(lines["Pay $50 upfront when the taxi is ready."],"upfront terms before request")
         press(down,"Route to hub")
         press(down,"Damage waiver  Off (+30%)")
         press("select","Damage waiver  On (+30%)")
@@ -167,7 +168,14 @@ for _,arrows in {{37,38,39,40},{"DPAD_LEFT","DPAD_UP","DPAD_RIGHT","DPAD_DOWN"}}
         press(up,"Route to taxi")
         press(left,"Collect within")
         check(lines.Allander and lines["01:05"] and not lines.Sojourn,"reservation locks gallery")
-        q.canCancel=false
+        check(lines["Cancel before pickup for a full refund."],"reservation refund terms")
+        q.reserved,q.refundPending=false,55
+        press(right,"Retry refund")
+        check(lines["$55"] and not lines["Cancel reservation"],"refund tied to the paid amount")
+        q.canCancel,q.uncertain=false,true
+        press(left,"Check payment")
+        check(not lines["Retry refund"] and not lines["Reserve taxi"],"unknown payment blocks repeat")
+        q.uncertain,q.refundPending=nil,nil
         q.reserved,q.body=false,q.minimum-1
         press(right,"Repair required")
         check(lines.Allander and lines["Auto-pay in"],"active rental stays selected")

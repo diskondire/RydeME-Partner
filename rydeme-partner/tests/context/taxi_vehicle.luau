@@ -102,6 +102,37 @@ do
     local lock,personal,fail=7,true,true
     local hotwire,starts=true,0
     local exiting,park=false,C.taxiHub
+    -- Observe the actual issue/refund path. A write acknowledgement alone is
+    -- insufficient, so the double can independently lose the next balance read.
+    local ledger={balance=1000,entries={},generation=91,reads=0}
+    local backupCab="0x9901"
+    local generation,currentSave=Stats.generation,Stats.current
+    Stats.generation=function() return ledger.generation end
+    Stats.current=function(expected) return expected==ledger.generation end
+    local function cash(key,delta)
+        assert(key==0x545AA73A)
+        if delta==0 then
+            ledger.reads+=1
+            if ledger.onRead then
+                local fn=ledger.onRead
+                ledger.onRead=nil
+                fn()
+            end
+            if ledger.unreadable then ledger.unreadable=nil return nil end
+            return ledger.balance
+        end
+        table.insert(ledger.entries,{delta=delta,driver=Profiles.id,generation=ledger.generation,
+            unlocked=lock==1 and not personal and not hotwire,marked=marker~=nil})
+        if (ledger.mode=="ignoreRefund" and delta>0) or (ledger.mode=="ignoreDebit" and delta<0) then return ledger.balance end
+        ledger.balance+=delta
+        if (ledger.mode=="wrongDebit" and delta<0) or (ledger.mode=="wrongRefund" and delta>0) then
+            ledger.balance+=1
+        end
+        if (ledger.mode=="uncertainDebit" and delta<0) or (ledger.mode=="uncertainRefund" and delta>0) then
+            ledger.unreadable=true
+        end
+        return ledger.balance
+    end
     ui.group=function(q)
         prompt=q.options[1]
         return {remove=function() prompt=nil end}
@@ -125,6 +156,10 @@ do
     Peds.scan=function() return {handles={cab},count=1} end
     Marks.second=function(pt) marker=pt end
     vise.native.call=function(k,s,...)
+        if select(1,...)==backupCab then
+            if k=="ENTITY::GET_ENTITY_MODEL" then return model end
+            if k=="VEHICLE::GET_VEHICLE_DOOR_LOCK_STATUS" then ledger.alternate=true end
+        end
         if k=="ENTITY::GET_ENTITY_MODEL" and select(1,...)==cab then return model end
         if k=="TASK::TASK_LEAVE_VEHICLE" then assert(select(2,...)==cab) exiting=true return end
         if k=="VEHICLE::SET_VEHICLE_NEEDS_TO_BE_HOTWIRED" then
@@ -153,7 +188,7 @@ do
         if k=="VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS" then return 0 end
         if k=="VEHICLE::IS_VEHICLE_DRIVEABLE" or k=="VEHICLE::IS_VEHICLE_SEAT_FREE" then return true end
         if k=="VEHICLE::GET_PED_IN_VEHICLE_SEAT" then return if held then H.player_ped() else nil end
-        if k=="VISE::_ADD_CASH" then error("unexpected charge") end
+        if k=="VISE::_ADD_CASH" then return cash(...) end
         return oldNative(k,s,...)
     end
     Tiers.clearRental()
@@ -202,12 +237,16 @@ do
     check(rows[1].text:find("Sojourn") and not rows[2].enabled,"native list and unavailable fleet")
     press(1)
     check(Tiers.requestRental(1,terms.fleet[1].model)=="Rental already in progress" and not Tiers.rentalSummary().pending,"desk blocks app while confirming")
-    check(#rows==3 and rows[1]=="Rent Sojourn  $50 / 30 min" and rows[2]=="With waiver  $65 / 30 min" and rows[3]=="Back" and not marker and lock==7,"no issue or key before confirmation")
+    check(#rows==3 and rows[1]=="Pay $50 now  /  Sojourn" and rows[2]=="Pay $65 now  /  With waiver" and rows[3]=="Back" and not marker and lock==7,"upfront terms before confirmation")
     press(1)
     check(not marker and lock==7 and personal and hotwire,"failed unlock rolls back")
+    check(#ledger.entries==0,"no payment for an unconfirmed, failed spawn or failed unlock")
     fail=false
     press(0) press(-1) press(0) press(1) press(1)
     check(marker==C.taxiHub and lock==1 and not personal and not hotwire and starts==0,"only verified unlocked cab is marked")
+    local issue=ledger.entries[1]
+    check(#ledger.entries==1 and issue.delta==-50 and issue.unlocked and not issue.marked and ledger.balance==950,
+        "desk charges once between key verification and marking")
     check(Tiers.rentalSummary().canCancel and Tiers.rentalSummary().vehicle=="Sojourn","desk reservation visible on phone")
     lock=7 U.clock+=1 press(0)
     check(lock==1,"auto relock before boarding corrected")
@@ -222,6 +261,7 @@ do
     press(0)
     check(not hotwire and starts==1,"ignition ready once on driver entry")
     check(not Tiers.rentalSummary().canCancel and Tiers.cancelReservation()=="Reservation no longer available","no cancel after entry")
+    check(#ledger.entries==1 and ledger.balance==950,"driver entry neither charges again nor permits a refund")
     check(not marker and prompt and prompt.text=="Return taxi","driver within 8m sees return only, never rent")
     for _,bay in {C.officeBay,C.gellhornBay,C.taxiReturn} do
         local outside={x=bay.x+8.01,y=bay.y,z=bay.z}
@@ -330,6 +370,7 @@ do
     U.model_of=function(c) return if c==worker then valetModel else model end
     held=false press(0)
     check(lock==2 and personal and hotwire and Tiers.canReserve(),"return locks after exit")
+    check(#ledger.entries==1 and ledger.balance==950,"normal return keeps the first paid period")
     press(0) press(0)
     check(hellos==1,"attendant greets player once")
     Voice.say=savedSay
@@ -361,21 +402,158 @@ do
     local previousCab=cab
     cab=yardCab
     model,kit=stanier,0xC9034744
+    -- This is separate, locked yard stock, not the attendant's last cab.
+    lock,personal,hotwire=7,true,true
     Tiers.requestRental(5,fleet[5].model)
     press(0) press(0)
     check(marker and Tiers.rentalSummary().vehicle=="Stanier G2" and not Tiers.canReserve(),"exact model issued at yard without counter")
+    check(#ledger.entries==2 and ledger.entries[2].delta==-40 and ledger.balance==910,"phone reservation charges once on issue")
     local originalDriver=Profiles.id
     Profiles.id=originalDriver+1
     check(Tiers.rentalSummary().otherDriver and not Tiers.canReserve(),"profile switch cannot duplicate rental")
+    Tiers.cancelReservation()
+    check(#ledger.entries==2 and ledger.balance==910,"other driver cannot refund")
     Profiles.id=originalDriver
     Tiers.requestRental(1,fleet[1].model)
     check(not Tiers.rentalSummary().pending,"reserved cab blocks second request")
-    check(Tiers.rentalSummary().canCancel and Tiers.cancelReservation()=="Reservation cancelled. You were not charged.","app cancellation")
-    check(lock==1 and not personal and not hotwire and not marker and Tiers.canReserve(),"cancel leaves cab unlocked and clears marker")
+    check(Tiers.rentalSummary().canCancel and Tiers.cancelReservation()=="Reservation cancelled. $40 refunded.","app cancellation")
+    Tiers.cancelReservation()
+    check(#ledger.entries==3 and ledger.entries[3].delta==40 and ledger.balance==950,"repeat cancel never duplicates refund")
+    check(lock==7 and personal and hotwire and not marker and Tiers.canReserve(),
+        "cancellation restores parked keys and clears marker")
     Tiers.requestRental(5,fleet[5].model)
     press(0) press(0)
     U.clock+=121 press(0)
     check(Tiers.canReserve() and not marker,"expired reservation released")
+    U.clock+=121 press(0)
+    check(#ledger.entries==5 and ledger.entries[4].delta==-40 and ledger.entries[5].delta==40 and ledger.balance==950,
+        "uncollected rental expires and refunds exactly once")
+    do
+        -- Each case starts a new mocked world. Never reset a live payment
+        -- guard within the case, including after repeat inputs and timeouts.
+        local scan,exists=Peds.scan,U.exists
+        local function reserve(balance,mode,waiver,alternate)
+            Tiers.clearRental()
+            marker,held,lock,personal,hotwire=nil,false,7,true,true
+            ledger={balance=balance,entries={},generation=91,reads=0,mode=mode}
+            Peds.scan=if alternate then function() return {handles={backupCab,cab},count=2} end else scan
+            Tiers.requestRental(5,model,waiver)
+            check(#ledger.entries==0 and not marker,"request alone never bills")
+            press(0) press(0)
+            if alternate then press(0) end
+            Peds.scan=scan
+        end
+        local function paid(rate)
+            local entry=ledger.entries[1]
+            check(marker and #ledger.entries==1 and entry.delta==-rate and entry.unlocked and not entry.marked
+                and ledger.balance==500-rate,"one verified prepaid issue")
+        end
+        local function refunded(rate)
+            local entry=ledger.entries[2]
+            check(#ledger.entries==2 and entry.delta==rate and entry.driver==originalDriver and entry.generation==91
+                and ledger.balance==500 and Tiers.canReserve() and not marker,"full refund to original driver and save only")
+        end
+        reserve(39,nil,false,true)
+        check(#ledger.entries==0 and ledger.balance==39 and not marker and not Tiers.rentalSummary().vehicle
+            and not ledger.alternate and lock==7 and personal and hotwire,"insufficient funds restores keys and stops checkout")
+        reserve(500,"ignoreDebit",false,true)
+        check(#ledger.entries==1 and ledger.balance==500 and not marker and not Tiers.rentalSummary().vehicle
+            and not ledger.alternate and lock==7 and personal and hotwire,"confirmed failed debit does not try a second vehicle")
+        reserve(500,nil,true)
+        paid(52)
+        ledger.onRead=function() Tiers.cancelReservation() end
+        Tiers.cancelReservation()
+        check(not ledger.onRead and ledger.balance==500 and #ledger.entries==2,"nested cancellation during refund cannot pay twice")
+        refunded(52)
+        reserve(500)
+        paid(40)
+        Tiers.hubUnload()
+        Tiers.hubUnload()
+        refunded(40)
+        reserve(500)
+        paid(40)
+        U.exists=function(c) return c~=cab end
+        press(0) press(0)
+        U.exists=exists
+        refunded(40)
+        reserve(500)
+        paid(40)
+        lock,fail=7,true
+        U.clock+=2 press(0) press(0)
+        fail=false
+        refunded(40)
+        reserve(500)
+        paid(40)
+        Profiles.id=2
+        U.clock+=121 press(0) press(0)
+        check(#ledger.entries==1 and not Tiers.canReserve(),"inactive driver retains a pending refund")
+        Profiles.id=originalDriver
+        press(0) press(0)
+        refunded(40)
+        reserve(500)
+        paid(40)
+        ledger.generation=92
+        Tiers.cancelReservation()
+        press(0)
+        check(#ledger.entries==1 and not Tiers.canReserve(),"new save cannot receive old refund")
+        ledger.generation=91
+        Tiers.cancelReservation()
+        refunded(40)
+        reserve(500)
+        paid(40)
+        local revision=Profiles.revision
+        Profiles.revision=function(driver) return revision(driver)+1 end
+        Tiers.cancelReservation()
+        check(#ledger.entries==1 and Tiers.rentalSummary().refundPending==40,"reset profile cannot receive predecessor's refund")
+        Profiles.revision=revision
+        Tiers.cancelReservation()
+        refunded(40)
+        reserve(500,"ignoreRefund")
+        paid(40)
+        Tiers.cancelReservation()
+        check(#ledger.entries==2 and ledger.balance==460 and not Tiers.canReserve(),"confirmed failed refund retained")
+        check(Tiers.rentalSummary().canCancel and Tiers.rentalSummary().refundPending==40,"retry pending refund in Rentals")
+        ledger.mode=nil
+        Tiers.cancelReservation()
+        Tiers.cancelReservation()
+        check(#ledger.entries==3 and ledger.entries[3].delta==40 and ledger.balance==500 and Tiers.canReserve(),
+            "explicit retry of known failure credits once")
+        for _,mode in {"uncertainDebit","uncertainRefund","wrongDebit","wrongRefund"} do
+            reserve(500,mode,false,true)
+            local refund=mode:find("Refund")~=nil
+            if refund then paid(40) Tiers.cancelReservation()
+            else check(not marker and not Tiers.rentalSummary().vehicle,"no delivery after unconfirmed debit") end
+            check(Tiers.rentalSummary().uncertain and not Tiers.rentalSummary().canCancel,"unknown payment status cannot be retried")
+            for _=1,3 do
+                U.clock+=121
+                Tiers.cancelReservation()
+                Tiers.requestRental(5,model)
+                press(0) press(0) press(0)
+            end
+            check(#ledger.entries==(if refund then 2 else 1) and not Tiers.canReserve()
+                and not ledger.alternate,"unknown outcome blocks automatic, alternate and manual retries: "..mode)
+        end
+        Profiles.id=3
+        reserve(500,nil,true)
+        check(marker and Tiers.cancelReservation()=="Reservation cancelled. Simulated refund."
+            and ledger.reads==0 and #ledger.entries==0,"developer issue and refund never access bank")
+        Profiles.id=originalDriver
+        reserve(500)
+        paid(40)
+        U.clock+=100 press(0)
+        held=true press(0)
+        for _=1,1799 do assert(not Tiers.rentalTime(1,true)) end
+        check(#ledger.entries==1 and ledger.balance==460,"pickup delay does not shorten first paid period")
+        check(Tiers.rentalTime(1,true) and #ledger.entries==2 and ledger.balance==420,"second debit after 30 minutes at wheel")
+        held=false
+        U.exists=function(c) return c~=cab end
+        press(0)
+        U.exists=exists
+        check(#ledger.entries==2 and Tiers.canReserve(),"lost vehicle after driving never refunded")
+        Tiers.clearRental()
+        lock,personal,hotwire=7,true,true
+        ledger={balance=1000,entries={},generation=91,reads=0}
+    end
     do
         local stats=require("rydeme/storage/stats")
         local current,api,fix=stats.current,vise.native.call,H.repair_vehicle
@@ -391,9 +569,10 @@ do
         H.repair_vehicle=function() bodyHealth=1 return true end
         Tiers.requestRental(5,model,true)
         check(Tiers.rentalSummary().rate==52,"covered Stanier price before handoff")
-        press(0) press(0) held=true press(0)
+        press(0) press(0)
+        check(bank==948 and writes==1 and marker,"waiver charged at issue")
+        held=true press(0)
         check(Tiers.rentalSummary().waiver and Tiers.rentalSummary().rate==52,"waiver locked on lease")
-        Tiers.billingTest(3)
         check(bank==948 and writes==1,"single combined rent and premium")
         park=C.taxiReturn
         H.repair_vehicle=function() return true end
@@ -477,7 +656,7 @@ do
     H.create_ped_tracked,H.create_result,H.create_release=oldCreate,oldResult,oldRelease
     do
         local stats=require("rydeme/storage/stats")
-        local current,bank,writes=stats.current,99,0
+        local current,bank,writes=stats.current,164,0
         stats.current=function() return true end
         vise.native.call=function(k,s,b,d,...)
             if k=="VISE::_ADD_CASH" then
@@ -495,23 +674,23 @@ do
         press(0) press(0) held=true press(0)
         park={x=park.x+55,y=park.y,z=park.z}
         exiting=false
-        check(Tiers.requestCollection(false):find("$100",1,true) and writes==0,"price shown before collection")
+        check(Tiers.requestCollection(false):find("$100",1,true) and writes==1 and bank==99,"price shown after first Granger charge")
         Tiers.requestCollection(true) press(0)
-        check(not exiting and writes==0,"insufficient funds")
+        check(not exiting and writes==1,"insufficient funds")
         bank=500
         Tiers.requestCollection(false) Tiers.requestCollection(true)
         Tiers.hubTick(.1,false,true)
-        check(not exiting and writes==0,"no collection on shift")
+        check(not exiting and writes==1,"no collection on shift")
         Tiers.requestCollection(false) Tiers.requestCollection(true) press(0)
         U.clock+=11 press(0)
-        check(writes==0 and Tiers.rentalSummary().vehicle=="Granger","no fee after failed exit")
+        check(writes==1 and Tiers.rentalSummary().vehicle=="Granger","no fee after failed exit")
         Tiers.billingTest(3)
-        check(bank==435 and writes==1,"Granger actual debit")
+        check(bank==435 and writes==2,"Granger subsequent debit")
         Tiers.requestCollection(false) Tiers.requestCollection(true) press(0)
-        check(exiting and writes==1,"wait until empty before charging")
+        check(exiting and writes==2,"wait until empty before charging")
         held=false press(0) press(0)
         Tiers.requestCollection(true) press(0)
-        check(Tiers.canReserve() and lock==2 and writes==2 and bank==335,"remote collection paid once")
+        check(Tiers.canReserve() and lock==2 and writes==3 and bank==335,"remote collection paid once")
         stats.current=current
     end
     cab=previousCab
@@ -627,6 +806,7 @@ do
     officeReturn(nil)
     for _,case in {"claim error","no-op","unknown claim"} do officeReturn(case) end
     modules.game_ui=priorUI
+    Stats.generation,Stats.current=generation,currentSave
     vise.native.call,U.position,U.speed,U.exists,U.model_of=oldNative,oldPos,oldSpeed,oldExists,oldModel
     H.current_vehicle,vise.input.just_pressed,vise.input.pad_just_pressed,Peds.scan,Marks.second=oldCab,oldKey,oldPad,oldScan,oldMark
     U.clock,bodyHealth,kit,model,kitReads=now,oldBody,oldKit,oldModelId,reads
