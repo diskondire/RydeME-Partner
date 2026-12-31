@@ -152,6 +152,11 @@ vise.native.call=function(k,s,...)
     end
     local actor=actors[a]
     if actor then
+        if k=="PED::IS_PED_SITTING_IN_VEHICLE" and actor.unconfirmed then return false end
+        if k=="TASK::TASK_ENTER_VEHICLE" then
+            actor.entries=(actor.entries or 0)+1
+            if actor.skipRetry and actor.entries>1 then return end
+        end
         if k=="ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then
             actor.claims=(actor.claims or 0)+1
             if c~=false or claimed[a] or actor.gone then forbiddenCall() end
@@ -320,13 +325,16 @@ for _,scenario in {
     {"Stand",2,5585},{"Stand",1,6185,"counter"},{"Stand",3,5609},
     {"Street",1,6265,"refuse"},{"Street",3,6289,"counter"},
     {"Street",2,6657},{"Street",1,6665},{"Street",3,6305,nil,"vanish"},{"Street",1,6313,"depart"},
+    {"Street",2,6313,nil,"flicker"},{"Street",2,6313,nil,"outside"},
+    {"Street",2,6313,nil,"conflict"},{"Street",2,6313,nil,"noReturn"},
+    {"Street",2,6313,nil,"neverConfirmed"},
     {"App",1,"loseKit"},
 } do
     local n=scenario[2]
     wanted=n
     blockedRider=if scenario[3]=="blocked" then "C" else nil
     source=scenario[1]
-    if scenario[5]=="vanish" then cooldownEnd=nil end
+    if scenario[5] then cooldownEnd=nil end
     refuse=scenario[4]=="refuse"
     lastStreet,marker=marker,nil
     preview=nil
@@ -360,6 +368,14 @@ for _,scenario in {
     end
     speed=if source=="Street" then 7 else 0
     for _,t in {roster,positions,seatOf,occupants,exits,releases,goals} do table.clear(t) end
+    -- Replay the same curb across fault cases without the previous
+    -- pickup's freshness penalty. Destination checks stay unchanged.
+    local place=Pick.contextPlace
+    if scenario[5] and n==2 then
+        Pick.contextPlace=function(row,drop,repeatTest)
+            return place(row,drop,not drop or repeatTest)
+        end
+    end
     local offer
     for _=1,600 do
         frame()
@@ -367,6 +383,7 @@ for _,scenario in {
         offer=Offer.peek()
         if offer and offer.started then break end
     end
+    Pick.contextPlace=place
     check(forbidden==0,"no tracked creation or clone during search")
     check(offer and offer.started and not Ride.trip(),"explicit response required")
     if source=="App" and n==2 then
@@ -379,7 +396,7 @@ for _,scenario in {
     end
     local info=offer.info
     check(calls[#calls]==(if source=="Stand" then "stand" elseif n>1 then "group" else "pickup"),"correct radio call "..tostring(calls[#calls]))
-    check(info.rideId=="RydeTaxi" and info.taxiSource==source,"expected "..source.." got "..tostring(info.taxiSource))
+    check(info.rideId=="RydeTaxi" and info.taxiSource==source,"expected "..source.." got "..tostring(info.taxiSource).." for "..tostring(scenario[5] or slot))
     if source~="App" then
         check(marker and offer.pickup==marker and marker.slot==slot,"exact curb")
         check(info.supplement==(if n>1 then 6 else 0),"no local approach fee")
@@ -412,7 +429,8 @@ for _,scenario in {
         check(credits==paid and Stats.now.declined==declines and Ride.on_shift(),"drive-away safe withdrawal")
         continue
     end
-    if refuse or (source~="App" and n==2) then
+    if source=="Street" and n==2 and scenario[5] then preview.unconfirmed=true end
+    if refuse or (source~="App" and n==2 and not scenario[5]) then
         local function tap(key)
             buttons[key]=true frame(.05) frame(.05)
             buttons[key]=false frame(.05)
@@ -522,6 +540,47 @@ for _,scenario in {
     end
     if source=="App" then drive(pickup) end
     if scenario[5]=="vanish" then actors[crowd[3]].gone=true end
+    -- Session 205: the companion confirms first. While the lead boards,
+    -- the companion stops reporting seated for more than two seconds.
+    if source=="Street" and n==2 and scenario[5] then
+        local mode=scenario[5]
+        local ped=crowd[2]
+        local rider=actors[ped]
+        for _=1,80 do
+            if job.party.confirmed~=nil and seatOf[job.fare]~=nil then break end
+            frame(.1)
+        end
+        local seat=job.party.confirmed
+        check(seat~=nil and seat==seatOf[ped] and not job.confirmed,"rider 2 confirmed first")
+        preview.unconfirmed=false
+        if mode=="flicker" or mode=="neverConfirmed" then
+            rider.unconfirmed=true
+        else
+            exit(ped)
+            rider.skipRetry=mode=="noReturn"
+            if mode=="conflict" then occupants[seat]="unrelated" end
+        end
+        if mode=="flicker" then
+            for _=1,32 do frame(.1) end
+            check(Ride.trip()==job and job.phase=="wait" and credits==paid,"hold during 3.2s sitting flag gap")
+            check(job.confirmed~=nil and rider.entries==1,"retain lead progress without re-entering an occupied seat")
+            rider.unconfirmed=false
+        elseif mode=="outside" then
+            speed=4
+            for _=1,17 do frame(.1) end
+            check(rider.entries==1,"no re-entry while moving")
+            speed=0
+        end
+        for _=1,320 do if job.phase=="ride" or not Ride.trip() then break end frame(.1) end
+        if mode=="conflict" or mode=="neverConfirmed" or mode=="noReturn" then
+            check(not Ride.trip() and credits==paid and job.record.row.total==0,"unresolved party cannot ride or pay: "..mode)
+            check(rider.entries==(if mode=="noReturn" then 2 else 1),"bounded retries with verified vacancy only: "..mode)
+            check(releases[ped]==1 and releases[preview.ped]==1 and not cleanup.pending(job.ticket),"release both on failed recovery")
+            continue
+        end
+        check(job.phase=="ride" and seatOf[ped]==seat and rider.entries==(if mode=="outside" then 2 else 1),
+            "both original riders verified after "..mode)
+    end
     for _=1,350 do if job.phase=="ride" or not Ride.trip() then break end frame() end
     if scenario[5]=="vanish" then
         actualFare.tick(.1)
@@ -677,5 +736,5 @@ do
     p.passer_by,pilot.begin,pilot.blocked,vise.native.call=old,begin,blocked,call
 end
 unload()
-check(credits==9 and not next(roads),"clean unload")
+check(credits==11 and not next(roads),"clean unload")
 print("taxi flow including ambient hail, refusal, drive-away and group cleanup",checks,"checks")

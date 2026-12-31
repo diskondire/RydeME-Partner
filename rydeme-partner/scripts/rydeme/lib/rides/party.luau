@@ -153,6 +153,14 @@ local function sampleEntry(r,seated)
 end
 
 local function enter(r,walkingNow)
+    -- A walk to the door can span several polls. Recheck the original
+    -- reservation before issuing the one permitted re-entry command.
+    if r.reentryTried then
+        if r.reentryIssued or not Cleanup.matches(r.fare,r.cab,r.ticket)
+            or Cleanup.location(r.fare,r.cab,r.seat)~="outside"
+            or not require("rydeme/passengers/peds").streetSafe(r.fare) then return end
+        r.reentryIssued=true
+    end
     if not Group.available(r.cab,r.seat,nil) or not Pilot.reserve(r.fare,r.cab,r.seat) then
         delayed(r,"reserved seat unavailable") return
     end
@@ -543,6 +551,40 @@ local function progress(j,p)
     j.tracker=string.format("%d approaching / %d seated",approaching,seated)
 end
 
+-- An ambient rider may lose the sitting flag while another door is
+-- opening. Keep checking each rider independently. Neither the previous
+-- seat nor a vehicle handle alone is enough to start the trip.
+local STREET_RECHECK, OUTSIDE_STABLE=10,0.8
+local function streetGap(r,i,reason,parked,at)
+    local where=Cleanup.location(r.fare,r.cab,r.seat)
+    if not r.gapAt then
+        r.gapAt=U.clock
+        U.log(string.format("group #%d rider %d seat %d unconfirmed / %s / %s",
+            r.ticket.id,i,r.seat,reason or "seat unreadable",where))
+    end
+    local age=U.clock-r.gapAt
+    if where=="lost" or age>=STREET_RECHECK then
+        U.log(string.format("group #%d rider %d seat %d recovery stopped / %s / %.1fs",
+            r.ticket.id,i,r.seat,where,age))
+        return false
+    end
+    if not parked or where~="outside" or reason~="sitting unconfirmed" then
+        r.outsideAt=nil
+        return true
+    end
+    r.outsideAt=r.outsideAt or U.clock
+    if r.reentryTried or U.clock-r.outsideAt<OUTSIDE_STABLE then return true end
+    local pos=U.position(r.fare)
+    if not pos or U.distance(pos,at)>12 or math.abs(pos.z-at.z)>2
+        or not require("rydeme/passengers/peds").streetSafe(r.fare)
+        or not Group.available(r.cab,r.seat,nil) or not Cleanup.matches(r.fare,r.cab,r.ticket)
+        or Cleanup.location(r.fare,r.cab,r.seat)~="outside" then return true end
+    r.reentryTried=true
+    U.log(string.format("group #%d rider %d reboarding original seat %d",r.ticket.id,i,r.seat))
+    assign(r,r.seat)
+    return true
+end
+
 function Party.tick(j,at,inCab,dt,make,find,keep)
     local p=j.party or beginParty(j)
     if not p.createAt then activate(j,p,j) end
@@ -740,10 +782,17 @@ function Party.tick(j,at,inCab,dt,make,find,keep)
         return "start"
     end
     local lost,count=false,0
-    for _,r in p.members do
-        local seat=Group.confirmed(j.cab,r.fare)
+    for i,r in p.members do
+        local seat,reason=Group.confirmed(j.cab,r.fare)
         if fullParty and seat~=nil and seat~=r.seat then return "lost" end
-        if r.confirmed~=nil and seat==nil then lost=true end
+        if j.info.taxiSource=="Street" then
+            if seat==nil and (r.confirmed~=nil or r.gapAt) then
+                if not streetGap(r,i,reason,parked,at) then return "lost" end
+            elseif seat~=nil and r.gapAt then
+                U.log(string.format("group #%d rider %d seat %d verified again after %.1fs",j.ticket.id,i,seat,U.clock-r.gapAt))
+                r.gapAt,r.outsideAt=nil,nil
+            end
+        elseif r.confirmed~=nil and seat==nil then lost=true end
         r.current=seat
     end
     for i,r in p.members do
