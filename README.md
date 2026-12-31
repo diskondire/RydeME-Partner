@@ -1,4 +1,4 @@
-<img src="docs/promo/icon.png" width="144" alt="RydeME Partner">
+![RydeME Partner banner with the dispatcher, demand map, taxi and Shuttle](docs/promo/rydeme-partner-banner.webp)
 
 # RydeME Partner
 
