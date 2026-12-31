@@ -484,12 +484,24 @@ function M.generation(): number?
     return save_gen
 end
 
-function M.current(expected: number?): boolean
-    if storageFailed or (unified and not save_gen) or expected ~= save_gen then return false end
+-- Use the same read for validation and diagnostics. Never log payloads or error text.
+function M.generationFailure(expected: number?): string?
+    if storageFailed then return "storage_failed" end
+    if unified and not save_gen then return "fixture_generation_missing" end
+    if expected ~= save_gen then return "cached_generation_changed" end
     local g = gameui()
-    if not g or not g.save_get then return expected == nil end
+    if not g or not g.save_get then
+        return if expected == nil then nil else "save_api_missing"
+    end
     local ok, gen = pcall(g.save_get, BLOB)
-    return ok and type(gen) == "number" and gen == expected
+    if not ok then return "save_read_error" end
+    if type(gen) ~= "number" then return "save_generation_invalid type="..type(gen) end
+    if gen ~= expected then return "save_generation_changed live="..tostring(gen) end
+    return nil
+end
+
+function M.current(expected: number?): boolean
+    return M.generationFailure(expected) == nil
 end
 
 function M.offer(answer: string)

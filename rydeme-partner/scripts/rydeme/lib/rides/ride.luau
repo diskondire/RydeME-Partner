@@ -802,25 +802,45 @@ end
 
 -- Preferences apply to future plans. Recheck only the displayed booking's
 -- identity, safety, vehicle, service eligibility and actual seat capacity.
-local function validOffer(sh:Shift,p:Plan):boolean
-    return shift==sh and sh.offered==p and not dismissed and Seat.sits and current_cab()==sh.cab
-        and (if p.streetLead then Passenger.streetValid(p.streetLead) else Context.donorOK(p,passengerSource(p.airport)))
-        and Tiers.valid(sh.cab,p.quote,nil,true)
-        and (p.kind=="Solo" or Group.capacity(sh.cab)>=p.info.pax)
+local function offerFailure(sh:Shift,p:Plan):string?
+    if shift~=sh or sh.offered~=p or dismissed then return "offer_changed" end
+    if not Seat.sits then return "driver_unseated" end
+    local cab,why=current_cab()
+    if cab~=sh.cab then return if why then "driver_check detail="..why else "cab_changed" end
+    if not (if p.streetLead then Passenger.streetValid(p.streetLead) else Context.donorOK(p,passengerSource(p.airport))) then return "donor_unavailable" end
+    local restriction=Tiers.quoteFailure(sh.cab,p.quote,nil,true)
+    if restriction then return restriction end
+    if p.kind~="Solo" then
+        local capacity=Group.capacity(sh.cab)
+        if not (capacity>=p.info.pax) then
+            return string.format("capacity free=%d required=%d",capacity,p.info.pax)
+        end
+    end
+    return nil
 end
 
 local function validateOffer(answer:string,balance:any):string?
     local sh=shift
     local p=sh and sh.offered
-    if not sh or not p or dismissed or Profiles.epoch~=sh.offerEpoch or not Stats.current(sh.offerGeneration) then
+    local function withdraw(reason:string):string
+        log(string.format("offer validation failed action=%s streak=%s reason=%s",answer,
+            tostring(sh and sh.streak),reason))
         return "withdraw"
     end
-    -- shift_tick already monitors the vehicle. Force a fresh physical inspection
-    -- before accepting, spending a benefit, or breaking an existing streak.
+    if not sh then return withdraw("shift_missing") end
+    if not p then return withdraw("offer_missing") end
+    if dismissed then return withdraw("dismissed") end
+    if Profiles.epoch~=sh.offerEpoch then return withdraw("profile_changed") end
+    local failure=Stats.generationFailure(sh.offerGeneration)
+    if failure then
+        return withdraw(failure.." expected="..tostring(sh.offerGeneration).." cached="..tostring(Stats.generation()))
+    end
     if sh.taxi then
         Cabs.refreshLayout(sh.cab)
         if not driverClear() or not readyForPickup(sh.cab,p.info.pax)
-            or (p.taxiSource and not Curb.valid(sh.cab,p.pick.result)) or not validOffer(sh,p) then return "withdraw" end
+            or (p.taxiSource and not Curb.valid(sh.cab,p.pick.result)) then return withdraw("taxi_unavailable") end
+        local why=offerFailure(sh,p)
+        if why then return withdraw(why) end
         if answer=="counter" then
             local deal=p.quote.deal
             if (p.taxiSource~="Street" and p.taxiSource~="Stand") or not deal or deal.asked or (balance~=5 and balance~=10 and balance~=15) then return nil end
@@ -832,18 +852,28 @@ local function validateOffer(answer:string,balance:any):string?
             return "accept"
         end
     elseif answer=="counter" then return "withdraw" end
+    -- Force a fresh physical inspection before acceptance or a streak change.
     if sh.vans and (answer=="accept" or answer=="keep") then Cabs.refreshLayout(sh.cab) end
-    if not sh.taxi and (answer=="accept" or answer=="keep" or sh.streak>0) and not validOffer(sh,p) then return "withdraw" end
-    if sh.vans and not Profiles.dev() and answer=="accept" and
-        (not driverClear() or not readyForPickup(sh.cab,p.info.pax)) then return "withdraw" end
-    if sh.survey and (not sh.survey.valid() or not Vans.enabled() or not driverClear()
-        or not readyForPickup(sh.cab,sh.survey.count)) then return "withdraw" end
+    if not sh.taxi and (answer=="accept" or answer=="keep" or sh.streak>0) then
+        local why=offerFailure(sh,p)
+        if why then return withdraw(why) end
+    end
+    if sh.vans and not Profiles.dev() and answer=="accept" then
+        if not driverClear() then return withdraw("vans_driver_blocked") end
+        if not readyForPickup(sh.cab,p.info.pax) then return withdraw("vans_pickup_unavailable") end
+    end
+    if sh.survey then
+        if not sh.survey.valid() or not Vans.enabled() then return withdraw("survey_invalid") end
+        if not driverClear() then return withdraw("survey_driver_blocked") end
+        if not readyForPickup(sh.cab,sh.survey.count) then return withdraw("survey_pickup_unavailable") end
+    end
     if answer=="keep" then
         local c=Offer.peek()
-        if not driverClear() or not readyForPickup(sh.cab,p.info.pax or 1) then return "withdraw" end
+        if not driverClear() then return withdraw("keep_driver_blocked") end
+        if not readyForPickup(sh.cab,p.info.pax or 1) then return withdraw("keep_pickup_unavailable") end
         if not c or sh.streak<=0 or not balance or not Stats.spendAllowance("decline",balance,function()
             return Offer.peek()==c and c.info==p.info and sh.streak>0 and Profiles.epoch==sh.offerEpoch
-                and Stats.current(sh.offerGeneration) and validOffer(sh,p)
+                and Stats.current(sh.offerGeneration) and offerFailure(sh,p)==nil
                 and readyForPickup(sh.cab,p.info.pax or 1) and driverClear()
         end) then
             if c and c.keep then c.protectionFailed=true end
@@ -887,7 +917,7 @@ local function offer_tick(sh: Shift, dt: number)
     end
     if answer == "withdraw" then
         if not Services.active then Marks.clear_all() end
-        log("stale offer skipped: vehicle, seat or service changed")
+        log("stale offer skipped: validation failed")
     end
     if sh.survey then
         plan_cancel(p)

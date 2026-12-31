@@ -67,7 +67,7 @@ local experiment = true
       else bundle+=entry
     }
     console.log(mode, files.size, 'modules compiled')
-    const tests = ['modules','lost_close','prompt_retry','wanted','landing','vans061','flow','events','cornering','combined','journey','brand','phone','fallback','navigation04','focus04','quick_phone','launch07','combined09','system','foundation','storage051','driving','messages','rolling','bike_d2','bike_mount','bike_place','bike_block','bike_fail','hotel','economy','vans_economy','trials','edges','integration','hotel_payment','rural','retry','purpose','airport','airport_ui','matrix','core','patience','cleanup','pavement','career','notification','performance','migration04','safety34','profiles','group','party','boarding','spawn','passenger_tasks','diversity','trio','chains','stops','immersion','vehicle_names','conversation']
+    const tests = ['modules','lost_close','issue10','prompt_retry','wanted','landing','vans061','flow','events','cornering','combined','journey','brand','phone','fallback','navigation04','focus04','quick_phone','launch07','combined09','system','foundation','storage051','driving','messages','rolling','bike_d2','bike_mount','bike_place','bike_block','bike_fail','hotel','economy','vans_economy','trials','edges','integration','hotel_payment','rural','retry','purpose','airport','airport_ui','matrix','core','patience','cleanup','pavement','career','notification','performance','migration04','safety34','profiles','group','party','boarding','spawn','passenger_tasks','diversity','trio','chains','stops','immersion','vehicle_names','conversation']
     tests.push('distance_units','ui_consistency','reset061','threats','actions056','preferences056','late056','benefits056','names056','receipts056','career056hold','allowance056','usage056','settlement','last_wanted','wardrobe','placement49','stuck49')
     const demandTests = ['demand070','demand_flow','demand_grid','demand_map']
     tests.push(...demandTests)
@@ -138,7 +138,7 @@ local experiment = true
         if(process.env.RYDE_PHASE_ONE==='1') fixture+=module('phase_one_69','dist/wardrobe/phase_one_69/phase1_01.luau')
         if(local) fixture+=module('phase1_01','dist/wardrobe/city_six/phase1_01.luau')
       }
-      if(pair || ['names056','career056hold','last_wanted','lost_close','prompt_retry','passenger_tasks','wanted','landing','vans061','flow','navigation04','focus04','quick_phone','launch07','combined09','system','safety34','profiles','integration','taxi_flow','demand_flow','messages','rolling','hotel_payment','rural','retry','airport_ui','bike_mount','bike_place','bike_block','bike_fail'].includes(test)) {
+      if(pair || ['names056','career056hold','last_wanted','lost_close','issue10','prompt_retry','passenger_tasks','wanted','landing','vans061','flow','navigation04','focus04','quick_phone','launch07','combined09','system','safety34','profiles','integration','taxi_flow','demand_flow','messages','rolling','hotel_payment','rural','retry','airport_ui','bike_mount','bike_place','bike_block','bike_fail'].includes(test)) {
         let world=read('tests/world.luau')
         if (test==='vans061') {
           fixture=read('tests/context/roads.luau')
@@ -149,6 +149,7 @@ local experiment = true
           world=world.replace(/local Pick=stub[\s\S]*?loaded\["rydeme\/locations\/pick"\]=Pick/,'')
           world=world.replace('local Ride=require',read('tests/context/drive.luau')+'\nlocal Ride=require')
         }
+        if(test==="issue10") fixture+="gen=nil\n"
         fixture+=world
       }
       if(test==='edges') fixture+='loaders["rydeme/locations/survey"]=function()\n'+read('../developer/diagnostics/survey.luau')+'\nend\n'

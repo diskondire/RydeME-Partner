@@ -109,7 +109,7 @@ local function nativeName(key:string):string?
     if not ok or type(id)~="number" or id%1~=0 or id<=0 or id>=0xFFFFFFFF then return nil end
     local read,label=pcall(Text.words_of,id)
     if not read or type(label)~="string" or #label>96 or label:find("%c") or label:find("~")
-        or label:find("�") or not readable(label) then return nil end
+        or label:find("ï¿½") or not readable(label) then return nil end
     local value=label:match("^%s*(.-)%s*$") or ""
     local upper=value:upper()
     if value=="" or upper=="NULL" or upper=="UNKNOWN" or upper=="NOT FOUND"
@@ -1924,17 +1924,27 @@ function M.choose(profile: any): any
     return table.freeze({ name = row.name, rate = row.rate, model = profile.model })
 end
 
-function M.valid(cab: string, quote: any, current: any?, displayed:boolean?): boolean
+function M.quoteFailure(cab: string, quote: any, current: any?, displayed:boolean?): string?
     local profile = current or M.check(cab,true)
-    if not quote or profile.model ~= quote.model then return false end
-    if quote.name=="RydeVans" and not Vans.active(profile.model) then return false end
-    if quote.name=="RydeTaxi" and not profile.taxi then return false end
-    -- A request already on screen keeps its service even after a preference
-    -- toggle. A lock, physical restriction or changed rate still invalidates it.
-    local rows=if displayed then profile.rows else profile.enabled
-    for _, row in rows do
-        if not row.why and row.name == quote.name and row.rate == quote.rate then return true end
+    if not quote then return "quote_missing" end
+    if profile.model ~= quote.model then
+        return if profile.model == nil then "vehicle_data_unavailable" else "vehicle_model_changed"
     end
-    return false
+    if quote.name=="RydeVans" and not Vans.active(profile.model) then return "vans_inactive" end
+    if quote.name=="RydeTaxi" and not profile.taxi then return "taxi_inactive" end
+    -- Displayed offers retain their service through preference changes.
+    local rows=if displayed then profile.rows else profile.enabled
+    local reason="service_missing"
+    for _, row in rows do
+        if row.name == quote.name then
+            if not row.why and row.rate == quote.rate then return nil end
+            reason=if row.why then "service_restricted detail="..tostring(row.why) else "rate_changed"
+        end
+    end
+    return reason
+end
+
+function M.valid(cab: string, quote: any, current: any?, displayed:boolean?): boolean
+    return M.quoteFailure(cab,quote,current,displayed) == nil
 end
 return M

@@ -1,5 +1,9 @@
 # RydeME Partner
 
+## v0.7.1 booking diagnostics
+
+The VISE log now records the original response, streak and failed validation check for withdrawn offers. This helps investigate [issue #10](https://github.com/diskondire/RydeME-Partner/issues/10). The cause on Victory Bogdy 3.4.1 remains unconfirmed. Booking safeguards are unchanged.
+
 ## v0.7 · Dynamic demand
 
 [Manual ZIP and rollback](rydeme-partner/releases/v0.7/) · [Verification and limitations](docs/testing/0.7-uat.md) · [Native map issue](https://github.com/diskondire/RydeME-Partner/issues/9)

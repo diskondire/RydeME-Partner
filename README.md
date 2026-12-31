@@ -2,6 +2,8 @@
 
 # RydeME Partner
 
+[**v0.7.1 diagnostic hotfix**](rydeme-partner/releases/v0.7.1/) adds withdrawal reasons for Booking unavailable. [Download manual ZIP](https://github.com/diskondire/RydeME-Partner/raw/refs/heads/main/rydeme-partner/releases/v0.7.1/RydeMe.v0.7.1.zip)
+
 **v0.7 · Windows · GTA VI 1.0.2.1 · VISE 1.2.1**
 
 [Download RydeMe v0.7](https://github.com/diskondire/RydeME-Partner/releases/download/v0.7/RydeMe.v0.7.zip) · [Manual installation and checksum](rydeme-partner/releases/v0.7/) · [Previous v0.6.2 package](rydeme-partner/releases/v0.6.2/)
