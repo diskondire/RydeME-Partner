@@ -823,6 +823,19 @@ do
         Tiers.requestCollection(false) Tiers.requestCollection(true)
         Tiers.hubTick(.1,false,true)
         check(not exiting and writes==1,"no collection on shift")
+        local clearScan=Peds.scan
+        for _,obstacle in {
+            {count=2,size=2,handles={cab,"traffic"}},
+            {count=-1,handles={},err="offline"},
+            {count=2,handles={cab}},
+            {count=1,size=2,handles={cab}},
+        } do
+            Tiers.requestCollection(false) Tiers.requestCollection(true)
+            Peds.scan=function() return obstacle end
+            press(0)
+            Peds.scan=clearScan
+            check(not exiting and writes==1 and bank==500,"traffic or unknown clearance prevents exit and debit")
+        end
         Tiers.requestCollection(false) Tiers.requestCollection(true) press(0)
         U.clock+=11 press(0)
         check(writes==1 and Tiers.rentalSummary().vehicle=="Granger","no fee after failed exit")

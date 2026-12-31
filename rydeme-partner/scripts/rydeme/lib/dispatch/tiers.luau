@@ -1323,6 +1323,20 @@ local function beginCollection(r:any,ped:string,offline:boolean,busy:boolean,dri
         or r.invoice or r.bill>0 or r.uncertain or r.paying or r.settling or not fitted(r) then
         message("Collection cancelled. Park offline with no passengers.") return
     end
+    -- Traffic can arrive while the player confirms. Check immediately before
+    -- leaving the driver's seat, including stopped vehicles in a queue.
+    local nearby=require("rydeme/passengers/peds").scan(pos.x,pos.y,pos.z,6,2,"MISC::_GET_VEHICLE_FROM_INDEXED_ITEM")
+    if nearby.err or nearby.count~=#nearby.handles or (nearby.size and nearby.size~=#nearby.handles) then
+        message("Unable to check traffic. Park safely and try again.") return
+    end
+    for _,vehicle in nearby.handles do
+        if vehicle~=r.cab then
+            local checked,empty=U.call("VEHICLE::IS_VEHICLE_SEAT_FREE","h,i32->b",vehicle,-1)
+            if not checked or empty~=true then
+                message("Traffic too close. Park away from traffic and try again.") return
+            end
+        end
+    end
     if not Profiles.dev() then
         local read,balance=U.call("VISE::_ADD_CASH","u32,i64->i64",0x545AA73A,0)
         if not read or type(balance)~="number" or balance<COLLECTION_FEE or not Stats.current(r.generation) then
