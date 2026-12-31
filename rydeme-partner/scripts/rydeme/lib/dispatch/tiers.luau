@@ -172,6 +172,24 @@ end
 local RENTAL_MIN_BODY,REPAIR_FEE=85,250
 local rental:any=nil
 local Hub:any={period=1800,scanAt=0,index=1}
+-- Remember the native readback, not the requested float coordinates.
+-- Only a still-matching pin can be retired or replaced by Rentals.
+local function matchingRoute():boolean
+    local pin=Hub.route
+    if not pin then return false end
+    local ok,active=U.call("MAP::IS_WAYPOINT_ACTIVE","->b")
+    if not ok or active~=true then Hub.route=nil return false end
+    local read,x,y,z=U.call("MAP::_GET_WAYPOINT_COORDS","->v3")
+    if not read or x~=pin.x or y~=pin.y or z~=pin.z then Hub.route=nil return false end
+    return true
+end
+local function clearRoute(kind:string?)
+    if not Hub.route or (kind and Hub.route.kind~=kind) then return end
+    if matchingRoute() then
+        U.call("MAP::SET_WAYPOINT_OFF","->")
+        Hub.route=nil
+    end
+end
 function M.coveredRate(price:number):number
     return price+math.floor(price*0.3+0.5)
 end
@@ -207,6 +225,7 @@ function M.settleRepair(cab:string,pay:(number)->boolean):boolean
     local ok,paid=pcall(pay,r.invoiceAmount or REPAIR_FEE)
     r.settling=false
     if not ok or paid~=true then return false end
+    clearRoute("repair")
     r.due,r.invoice,r.bodyAt,r.invoiceAmount=false,nil,nil,nil
     return true
 end
@@ -214,6 +233,7 @@ function M.returnRental(cab:string):boolean
     local r=rental
     if not r or not r.started or r.paying or r.cab~=cab or r.driver~=Profiles.id then return false end
     if r.settling or (r.bill or 0)>0 or M.repairDue(cab)>0 or not fitted(r) then return false end
+    clearRoute()
     rental=nil
     return true
 end
@@ -277,7 +297,7 @@ local function receipt(title:string,amount:number,detail:string)
     require("rydeme/notifications/journal").message(title,text)
 end
 
-local function usable(cab:string,model:string):(boolean,string?)
+local function usable(cab:string,model:string,checkout:boolean?):(boolean,string?)
     if not U.exists(cab) or U.model_of(cab)~=model or U.speed(cab)>0.25 then return false,"moving or gone" end
     local ok,mission=U.call("ENTITY::IS_ENTITY_A_MISSION_ENTITY","h->b",cab)
     if not ok or mission~=false then return false,"mission vehicle" end
@@ -286,7 +306,8 @@ local function usable(cab:string,model:string):(boolean,string?)
     local free,empty=U.call("VEHICLE::IS_VEHICLE_SEAT_FREE","h,i32->b",cab,-1)
     local counted,n=U.call("VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS","h,b,b->i32",cab,false,true)
     if not free or not empty or not counted or n~=0 then return false,"occupied" end
-    if not Cabs.taxiFit(cab,model) then
+    -- Checkout calls Cabs.inspect synchronously before unlocking or payment.
+    if not checkout and not Cabs.taxiFit(cab,model) then
         local _,kit=U.call("VISE::_GET_VEHICLE_MOD_KIT_HASH","h->u32",cab)
         return false,"unverified kit "..tostring(kit)
     end
@@ -406,7 +427,7 @@ local function restoreKeys(r:any)
     return true
 end
 
-local function giveKeys(r:any,maintenance:boolean?):boolean
+local function giveKeys(r:any,maintenance:boolean?,inspected:boolean?):boolean
     local c=r.cab
     local ped=require("vise_helpers").player_ped()
     if not ped or U.model_of(c)~=r.rawModel then return false end
@@ -414,7 +435,7 @@ local function giveKeys(r:any,maintenance:boolean?):boolean
     local read,personal=U.call("VEHICLE::_GET_VEHICLE_DOORS_LOCKED_FOR_PED","h,h->b",c,ped)
     if not ok or type(lock)~="number" or not read or type(personal)~="boolean" then return false end
     if maintenance and lock==1 and not personal and r.ignition and r.ped==ped then return true end
-    if not Cabs.taxiFit(c,r.rawModel) then return false end
+    if not inspected and not Cabs.taxiFit(c,r.rawModel) then return false end
     if r.previousLock==nil then r.previousLock,r.personalLock,r.ped=lock,personal,ped end
     if lock~=1 then U.call("VEHICLE::SET_VEHICLE_DOORS_LOCKED","h,i32->",c,1) end
     if personal then U.call("VEHICLE::_SET_VEHICLE_DOORS_LOCKED_FOR_PED","h,h,b->",c,ped,false) end
@@ -481,7 +502,8 @@ local function register(cab:string,row:any,spawned:boolean,waiver:boolean?):(boo
     if not M.registerHubRental({entity=cab,status="ready",done=true,waiver=waiver}) then return false end
     local r:any=rental
     r.name,r.spawned,r.rawModel=row.name,spawned,row.model
-    if not giveKeys(r) then
+    -- registerHubRental just validated the kit on this handle and model.
+    if r.model~=string.lower(row.model) or not giveKeys(r,false,true) then
         restoreKeys(r)
         rental=nil
         return false
@@ -509,6 +531,7 @@ local function register(cab:string,row:any,spawned:boolean,waiver:boolean?):(boo
             r.claimed=claimReturnEntity(cab)
         end
     end
+    clearRoute("hub")
     r.epoch=Profiles.epoch
     r.untilAt=U.clock+120
     Hub.mark=true
@@ -518,6 +541,14 @@ local function register(cab:string,row:any,spawned:boolean,waiver:boolean?):(boo
     message("Get in the marked "..row.name.." within two minutes.")
     closeHub()
     return true
+end
+
+-- A prepared cab occupies the only bay at a satellite office. Keep its
+-- original handle until we can verify disposal, never search by location.
+local function retirePrepared(cab:string)
+    Hub.returns=Hub.returns or {}
+    Hub.returns[cab]={cab=cab,model=Fleet[1].model,spawned=true,cancelled=true,
+        deadline=U.clock,stopAt=U.clock+5}
 end
 
 local function pollSpawn(dt:number,allowed:boolean)
@@ -533,20 +564,20 @@ local function pollSpawn(dt:number,allowed:boolean)
             local ok=U.call("0x6641A3E95C5A9BCF","h,u32->",c,0x1E3584FF)
             if ok then Hub.fitAt=U.clock+1 return true end
         elseif not Hub.abandon and U.clock<Hub.fitAt then return true
-        elseif not Hub.abandon and Hub.spawnModel==Fleet[1].model and Cabs.taxiFit(c,Fleet[1].model) then
+        elseif not Hub.abandon and Hub.spawnModel==Fleet[1].model then
             local ok,drive=U.call("VEHICLE::IS_VEHICLE_DRIVEABLE","h,b->b",c,false)
             if ok and drive then
                 local issued,why=register(c,Fleet[1],true,Hub.spawnCover)
                 if issued then Hub.task=nil return true end
                 if why then
-                    handback(c)
+                    retirePrepared(c)
                     Hub.task=nil
                     message(why)
                     return true
                 end
             end
         end
-        handback(c)
+        retirePrepared(c)
     end
     Hub.task=nil
     message("Reservation cancelled. You were not charged.")
@@ -554,9 +585,14 @@ local function pollSpawn(dt:number,allowed:boolean)
 end
 
 local function releaseLease(r:any)
+    clearRoute()
     if restoreKeys(r)==false then Hub.pendingLock=r end
     unmark()
-    if (r.spawned or r.claimed) and U.model_of(r.cab)==r.rawModel then handback(r.cab) end
+    if r.spawned and not r.started and not r.entered and r.rawModel==Fleet[1].model then
+        retirePrepared(r.cab)
+    elseif (r.spawned or r.claimed) and U.model_of(r.cab)==r.rawModel then
+        handback(r.cab)
+    end
     rental=nil
     closeHub()
 end
@@ -642,7 +678,7 @@ function M.payRental():boolean
     if not r or r.paying or r.driver~=Profiles.id or r.bill~=r.rate or not fitted(r) or not debit(r,r.rate) then return false end
     r.bill=0
     r.rentPaid=(r.rentPaid or 0)+r.rate
-    receipt("RydeTaxi rental",r.rate,"Next charge in 30 minutes of driving.")
+    receipt("RydeTaxi rental",r.rate,"Next charge in 30 minutes at the wheel.")
     return true
 end
 function M.autoPay():string
@@ -738,7 +774,7 @@ local function click(action:string,site:any,r:any,held:string?)
         if item then
             for _,choice in {item,Hub.alternates[Hub.index]} do
                 local pos=U.position(choice.cab)
-                if choice.cab~=held and pos and U.distance(pos,site)<=56 and usable(choice.cab,Fleet[Hub.index].model) then
+                if choice.cab~=held and pos and U.distance(pos,site)<=56 and usable(choice.cab,Fleet[Hub.index].model,true) then
                     local issued,why=register(choice.cab,Fleet[Hub.index],false,Hub.cover)
                     if issued then return end
                     if why then closeHub() message(why) return end
@@ -752,6 +788,10 @@ local function click(action:string,site:any,r:any,held:string?)
                 Hub.task=H.spawn_vehicle_tracked(Fleet[1].model,x,y,z,heading,8)
                 Hub.fitAt,Hub.epoch,Hub.abandon=nil,Profiles.epoch,false
                 if Hub.task then closeHub() message("Preparing Sojourn") return end
+            elseif site.spawnOnly then
+                closeHub()
+                message("Pickup bay unavailable. Wait for it to clear and retry. No charge.")
+                return
             end
         end
         closeHub()
@@ -937,10 +977,10 @@ end
 
 -- Destructive cleanup needs positive, consistent evidence. A missing handle
 -- is not the native empty handle. Re-read after any ownership changes.
-local function returnClear(a:any,player:string,expected:string):boolean
+local function returnClear(a:any,player:string,expected:string,kitVerified:boolean?):boolean
     local c=a.cab
     local H=require("vise_helpers")
-    if not U.exists(c) or U.model_of(c)~=a.model or not Cabs.taxiFit(c,a.model)
+    if not U.exists(c) or U.model_of(c)~=a.model or (not kitVerified and not Cabs.taxiFit(c,a.model))
         or H.player_ped()~=player or H.current_vehicle(player)==c or player==expected then return false end
     local counted,n=U.call("VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS","h,b,b->i32",c,false,true)
     local capacity=Cabs.seats(c)
@@ -966,6 +1006,7 @@ end
 local function stepReturn(a:any,stop:boolean):boolean
     local H=require("vise_helpers")
     local c=a.cab
+    if a.cancelled and ((rental and rental.cab==c) or (Hub.task and Hub.task.entity==c)) then return true end
     local valid=U.exists(c) and U.model_of(c)==a.model
     if a.id then
         local ok,state,ped=pcall(H.create_result,a.id)
@@ -977,6 +1018,27 @@ local function stepReturn(a:any,stop:boolean):boolean
         U.log("Taxi return / spawn result "..tostring(state))
         pcall(H.create_release,a.id)
         a.id=nil
+    end
+    if a.cancelled then
+        -- No acquiring or reclaiming a vehicle on cancellation. Once this
+        -- exact spawn loses ownership, leave it alone, even if the kit matches.
+        if not valid or not missionOwned(c) then
+            if a.deletes and not valid then U.log("Rental bay / prepared taxi removed") end
+            return true
+        end
+        if stop or U.clock>=a.stopAt or (a.deletes or 0)>=3 then
+            U.log("Rental bay / releasing unconfirmed prepared taxi")
+            handback(c)
+            return true
+        end
+        local player=H.player_ped()
+        local speed=U.speed(c)
+        if not player or player==emptySeat or type(speed)~="number" or not (speed>=0 and speed<0.25)
+            or not returnClear(a,player,emptySeat) or not missionOwned(c) then return false end
+        a.deletes=(a.deletes or 0)+1
+        a.next=U.clock+1
+        U.call("ENTITY::DELETE_ENTITY","buf->",U.handle_buffer(c))
+        return false
     end
     if not stop and not valid and not a.deletes and U.clock<a.deadline+3 then return false end
     if stop or not valid then
@@ -1054,7 +1116,9 @@ local function stepReturn(a:any,stop:boolean):boolean
         end
         releaseWorker(a)
         if not missionOwned(c) then return failedReturnClaim(a) end
-        if not returnClear(a,player,emptySeat) then return false end
+        -- The kit was read in this same step, including after any claim.
+        -- Still verify the handle, model, player and every seat after worker release.
+        if not returnClear(a,player,emptySeat,true) then return false end
         a.claimFailures=0
         a.deletes=(a.deletes or 0)+1
         a.next=U.clock+1
@@ -1123,6 +1187,7 @@ local function collectTick(stop:boolean)
 end
 
 function M.hubUnload()
+    clearRoute()
     if rental and not rental.started and not rental.entered and not rental.paying then
         M.cancelReservation()
     end
@@ -1145,7 +1210,7 @@ function M.requestRental(index:number,model:string,waiver:boolean?):string
 end
 
 function M.cancelRequest()
-    if Hub.app then Hub.app=nil closeHub() end
+    if Hub.app then Hub.app=nil clearRoute("hub") closeHub() end
 end
 
 function M.cancelReservation():string
@@ -1247,6 +1312,10 @@ local function finishReturn(r:any,ped:string,cab:string?)
 end
 
 local function hubTick(dt:number,offline:boolean,busy:boolean)
+    if Hub.route and U.clock>=(Hub.routeCheck or 0) then
+        Hub.routeCheck=U.clock+1
+        matchingRoute()
+    end
     if Hub.returns and dt>0 then collectTick(false) end
     if Hub.objective and (not rental or not rental.atWheel or rental.exiting or busy or rental.driver~=Profiles.id) then returnObjective(nil) end
     if Hub.pendingLock and U.clock>=(Hub.restoreAt or 0) then
@@ -1385,6 +1454,7 @@ local function hubTick(dt:number,offline:boolean,busy:boolean)
             local ok,running=U.call("VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING","h->b",r.cab)
             U.log("Rental ignition / "..r.name.." / running="..tostring(ok and running))
         end
+        if driving and not r.atWheel then clearRoute("cab") end
         r.atWheel=driving
         -- Entering a free bay also invalidates a quote with the phone closed.
         if r.confirmUntil then
@@ -1403,7 +1473,7 @@ local function hubTick(dt:number,offline:boolean,busy:boolean)
                 unmark()
                 closeHub()
                 r.started,r.prepaid=true,nil
-                message("Next $"..r.rate.." payment in 30 minutes of driving.")
+                message("Next $"..r.rate.." payment in 30 minutes at the wheel.")
             elseif U.clock>=r.untilAt or not offline then
                 message(refund(r,"Reservation expired."))
                 return
@@ -1545,6 +1615,30 @@ function M.rentalSummary():any
     if not spec.collectionFee then r.confirmUntil=nil end
     spec.confirmCollection=U.clock<(r.confirmUntil or 0)
     return spec
+end
+
+function M.routeRental(index:number):string
+    local q=M.rentalSummary()
+    local p,location=q.destination,q.location
+    -- Only VCIA stocks the other four models. The nearest satellite
+    -- office can prepare a Sojourn, but cannot fulfill those requests.
+    if not q.vehicle and not q.pending and Fleet[index] and index~=1 then
+        local context=require("rydeme/dispatch/context")
+        p,location=context.taxiLot or context.taxiHub,"VCIA taxi yard"
+    end
+    if not p then return "Hub unavailable" end
+    clearRoute()
+    local ok,active=U.call("MAP::IS_WAYPOINT_ACTIVE","->b")
+    if not ok or active~=false then return if active then "Clear your current waypoint first" else "Map unavailable" end
+    local set,result=U.call("HUD::_SET_NEW_WAYPOINT_AT_COORD","f32,f32,f32,i32->",p.x,p.y,p.z,0)
+    local read,x,y,z=U.call("MAP::_GET_WAYPOINT_COORDS","->v3")
+    if not set or result==false or not read or type(x)~="number" or type(y)~="number" or type(z)~="number"
+        or math.abs(x-p.x)>0.05 or math.abs(y-p.y)>0.05 or math.abs(z-p.z)>0.05 then
+        return "Check the hub pin on your map"
+    end
+    local kind=if q.reserved or q.locate then "cab" elseif q.due then "repair" elseif q.vehicle then "return" else "hub"
+    Hub.route={x=x,y=y,z=z,kind=kind}
+    return "Route set to "..location
 end
 
 function M.classify(v: any): any

@@ -220,6 +220,144 @@ do
         Peds.scan=function() return {handles={},count=0} end
         press(0) press(-1) press(1) press(1)
         check(calls==1 and not marker and not Tiers.rentalSummary().vehicle,"failed spawn no lease")
+        -- Exercise real preparation and refund paths with a single occupied bay.
+        do
+            local beforeDriver,wasFail,api2=Profiles.id,fail,vise.native.call
+            local exists,oldPosition=U.exists,U.position
+            local present,owner,passenger,removed=false,true,false,0
+            local delayed=false
+            local empty=string.rep("\0",16)
+            local pin,clears,blind=nil,0,false
+            Profiles.id,fail=3,false
+            U.position=function(a) return if a==cab then bay else park end
+            U.exists=function(a) return if a==cab then present else exists(a) end
+            Peds.scan=function(_,_,_,_,kind)
+                local blocked=present and kind==2
+                return {count=if blocked then 1 else 0,handles=if blocked then {cab} else {}}
+            end
+            H.spawn_vehicle_tracked=function()
+                assert(not present,"no stacked spawns")
+                present=true
+                return {entity=cab,done=true}
+            end
+            vise.native.call=function(k,s,a,b,...)
+                if k=="MAP::IS_WAYPOINT_ACTIVE" then return pin~=nil end
+                if k=="MAP::_GET_WAYPOINT_COORDS" then
+                    if blind or not pin then return nil end
+                    return pin.x,pin.y,pin.z
+                end
+                if k=="MAP::SET_WAYPOINT_OFF" then clears+=1 pin=nil return end
+                if k=="HUD::_SET_NEW_WAYPOINT_AT_COORD" then pin={x=a,y=b,z=select(1,...)} return end
+                if k=="0x6641A3E95C5A9BCF" then return end
+                if k=="ENTITY::IS_ENTITY_A_MISSION_ENTITY" then return owner end
+                if k=="VEHICLE::GET_PED_IN_VEHICLE_SEAT" then
+                    return if held and b==-1 then H.player_ped() elseif passenger and b==0 then "foreign" else empty
+                end
+                if k=="ENTITY::DELETE_ENTITY" then
+                    assert(owner and not passenger and not held and buffer.readstring(a,0,#cab)==cab)
+                    removed+=1
+                    if not delayed then present=false end
+                    return
+                end
+                return api2(k,s,a,b,...)
+            end
+            local function book()
+                local readsBefore=kitReads
+                Tiers.requestRental(1,sojourn)
+                for _=1,12 do press(0) if marker then break end end
+                check(kitReads-readsBefore==1,"one fresh kit check per prepared checkout")
+                check(marker and present and Tiers.rentalSummary().reserved,"office checkout after cleanup")
+            end
+            book()
+            Tiers.cancelReservation()
+            press(0)
+            check(not present and removed==1 and not marker,"cancelled office spawn vacates only bay")
+            book()
+            U.clock+=121 press(0) press(0)
+            check(not present and removed==2 and not marker,"expired office spawn vacates only bay")
+            book()
+            passenger=true
+            Tiers.cancelReservation() press(0)
+            check(present and removed==2,"hidden passenger blocks cancellation cleanup")
+            passenger=false
+            Tiers.clearRental()
+            present,owner=false,false
+            book()
+            Tiers.cancelReservation() press(0)
+            check(present and removed==2,"never delete after loss of mission ownership")
+            Tiers.clearRental()
+            present,owner=false,true
+            book()
+            delayed=true
+            Tiers.cancelReservation() press(0)
+            check(present and removed==3,"deferred native removal")
+            held=true
+            U.clock+=1 press(0)
+            check(removed==3,"player entry blocks removal retry")
+            held,delayed=false,false
+            U.clock+=1 press(0)
+            check(not present and removed==4,"vacated delayed spawn cleared")
+            book()
+            Tiers.cancelReservation()
+            kit=0
+            press(0)
+            check(present and removed==4,"changed kit blocks cleanup")
+            kit=0x000EFAC4
+            Tiers.clearRental()
+            present=false
+            Tiers.routeRental(3)
+            check(pin and pin.x==C.taxiLot.x,"browse yard-only vehicle routes to VCIA")
+            Tiers.routeRental(1)
+            check(pin and pin.x==office.x,"switch between owned rental routes")
+            Tiers.requestRental(3,"0xBCAF15C845737BDD")
+            Tiers.routeRental(3)
+            check(pin and pin.x==C.taxiLot.x,"yard request replaces old office route")
+            Tiers.cancelRequest()
+            check(not pin,"cancel pending route")
+            book()
+            Tiers.routeRental(1)
+            check(pin and pin.x==bay.x,"route to prepared cab")
+            Tiers.cancelReservation() press(0)
+            check(not pin and not present,"clear pickup on refund")
+            book()
+            Tiers.routeRental(1)
+            U.clock+=121 press(0) press(0)
+            check(not pin and not present,"clear pickup on timeout")
+            book()
+            Tiers.routeRental(1)
+            held=true press(0)
+            check(not pin,"pickup clears reservation pin")
+            held=false press(0)
+            Tiers.routeRental(1)
+            held=true press(0)
+            check(not pin,"re-enter clears locate pin")
+            held=false
+            Tiers.clearRental()
+            present=false
+            local changed={x=bay.x+.5,y=bay.y,z=bay.z}
+            pin=changed
+            Tiers.routeRental(1)
+            check(pin==changed,"never replace existing player route")
+            pin=nil
+            book()
+            Tiers.routeRental(1)
+            pin=changed
+            local prior=clears
+            Tiers.cancelReservation() press(0)
+            check(pin==changed and clears==prior,"nearby player replacement survives refund")
+            pin=nil
+            book()
+            Tiers.routeRental(1)
+            blind=true
+            Tiers.cancelReservation() press(0)
+            check(pin and clears==prior,"unreadable waypoint survives cancellation")
+            blind=false
+            pin=nil
+            starts=0
+            Tiers.clearRental()
+            U.exists,U.position,Profiles.id,fail,vise.native.call=exists,oldPosition,beforeDriver,wasFail,api2
+            lock,personal,hotwire=7,true,true
+        end
         Peds.scan,H.spawn_vehicle_tracked,vise.native.call=scan,spawn,api
         park=C.taxiHub
     end

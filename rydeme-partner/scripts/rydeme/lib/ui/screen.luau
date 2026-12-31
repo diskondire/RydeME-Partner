@@ -2461,7 +2461,7 @@ function M.rentals(a:number)
     local rate=if browse then q.fleet[M.rentalIndex].rate or q.rate else q.rate
     local cover=q.waiver or (browse and M.cover)
     if browse and cover then rate=Tiers.coveredRate(rate) end
-    label(LEFT,606,"$"..rate.." / "..math.floor(q.minutes).." min driving"..(if cover then "  -  Waiver on" else ""),27,600,WHITE,a)
+    label(LEFT,606,"$"..rate.." / "..math.floor(q.minutes).." min at the wheel"..(if cover then "  -  Waiver on" else ""),27,600,WHITE,a)
     Phone.round_rect(LEFT,640,610,154,24,CARD,a)
     local function row(y:number,k:string,v:string,alert:boolean?)
         label(66,y,k,24,259,muted,a)
@@ -2514,20 +2514,12 @@ function M.rentals(a:number)
         button(1066,(if M.confirmCollection then "Confirm collection  $" else "Return here  $")..q.collectionFee,navFocus==BODY and cursor==3,M.confirmCollection==true,a)
         return
     end
-    label(LEFT,1070,if Profiles.dev() then "Developer payments are simulated." elseif q.reserved then "First 30 minutes prepaid." elseif q.canTest or bill then "Rent auto-deducts $"..rate.." every 30 minutes of driving." else "Rental registration lasts for this session.",22,600,muted,a)
+    label(LEFT,1070,if Profiles.dev() then "Developer payments are simulated." elseif q.reserved then "First 30 minutes prepaid." elseif q.canTest or bill then "Rent auto-deducts $"..rate.." every 30 minutes at the wheel." else "Rental registration lasts for this session.",22,600,muted,a)
 end
 
 function M.routeRental()
     if Offer.pending() or Ride.trip() or Services.active then feedback("Finish your current route first") return end
-    local q=Tiers.rentalSummary()
-    local ok,active=U.call("MAP::IS_WAYPOINT_ACTIVE","->b")
-    if not ok or active~=false then feedback(if active then "Clear your current waypoint first" else "Map unavailable") return end
-    local p=q.destination
-    if not p then feedback("Hub unavailable") return end
-    local set=U.call("HUD::_SET_NEW_WAYPOINT_AT_COORD","f32,f32,f32,i32->",p.x,p.y,p.z,0)
-    local read,x,y=U.call("MAP::_GET_WAYPOINT_COORDS","->v3")
-    feedback(if set and read and type(x)=="number" and type(y)=="number" and math.abs(x-p.x)<5 and math.abs(y-p.y)<5
-        then "Route set to "..q.location else "Check the hub pin on your map")
+    feedback(Tiers.routeRental(M.rentalIndex))
 end
 
 local function app(a: number)

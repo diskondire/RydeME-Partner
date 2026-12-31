@@ -40,7 +40,7 @@ check(lines["Go online"] and lines["Home"] and lines["Ride Types"] and lines["Ac
 tabs(-1) tabs(-1)
 check(lines["RydeME (WIP)"] and not lines.Sojourn,"rental services")
 selectRow()
-check(lines["No active rental"] and lines["Route to hub"] and lines["$50 / 30 min driving"],"rental terms and hub action")
+check(lines["No active rental"] and lines["Route to hub"] and lines["$50 / 30 min at the wheel"],"rental terms and hub action")
 move(37) check(lines["Stanier G2"],"browse parked Stanier")
 move(39) check(lines["Sojourn"],"wrap fleet gallery")
 back()
