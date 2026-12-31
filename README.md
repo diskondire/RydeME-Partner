@@ -39,6 +39,12 @@ RydeME Partner is an independent ride-hailing career mod for GTA VI. Choose the 
 
 [Full changelog](CHANGELOG.md#v08-alpha--rydetaxi-and-rentals) · [Alpha testing and limitations](rydeme-partner/releases/v0.8/#testing)
 
+![RydeTaxi update cover featuring Maria and the taxi fleet](docs/promo/rydetaxi-v08-cover.webp)
+
+![Finding a fare through dispatch, taxi stands, street hails and fare negotiation](docs/promo/rydetaxi-v08-finding-a-fare.webp)
+
+![Managing your taxi rental, meter, repairs and returns](docs/promo/rydetaxi-v08-managing-your-taxi.webp)
+
 ### v0.7 · Dynamic demand
 
 [Release notes](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.7) · [Verification and limitations](docs/testing/0.7-uat.md)
@@ -46,6 +52,8 @@ RydeME Partner is an independent ride-hailing career mod for GTA VI. Choose the 
 - **Find busy pickup areas.** Open RydeME Demand on the pause map while online. Amber icons identify High demand and orange-red icons identify Very high demand. Select an area to see its district where available, pickup category and demand level.
 - **Get a suggestion between rides.** Check Home or watch for a dispatcher banner. Rain can raise fares. If no route reaches a pickup, Home suggests where to move.
 - **Choose what you see.** Demand map and Dispatcher alerts start on. Go offline and open **Settings → Configuration** to switch either one off. Existing choices are preserved.
+
+![RydeME Demand Map comparing high residential demand and very high nightlife demand](docs/promo/rydeme-v07-demand-map.jpg)
 
 ## Installation
 
