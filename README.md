@@ -8,6 +8,8 @@ Reserve a taxi from Rentals, collect it at the marked office and take app, stand
 
 For Auto Repair, go offline, park in the driver's seat with no passengers and close the phone. Stay stopped for two seconds. Check the repair receipt before resuming service. Leave Auto Repair off for manual repairs. Return at a hub for free or request a $100 collection from a safe parking spot away from traffic.
 
+[Manual ZIP, checksum and rollback](rydeme-partner/releases/v0.8/) · [What's new](CHANGELOG.md#v08-alpha--rydetaxi-and-rentals)
+
 ### Previous versions
 
 [**v0.7.1 diagnostic hotfix**](rydeme-partner/releases/v0.7.1/) adds withdrawal reasons for Booking unavailable. [Download manual ZIP](https://github.com/diskondire/RydeME-Partner/raw/refs/heads/main/rydeme-partner/releases/v0.7.1/RydeMe.v0.7.1.zip)
@@ -29,7 +31,15 @@ RydeME Partner is an independent ride-hailing career mod for GTA VI. Choose the 
 
 ## Latest update
 
-**v0.7 · Dynamic demand**
+**v0.8 Alpha · RydeTaxi and Rentals**
+
+- **Rent a taxi.** Reserve it in Rentals and collect it at the marked office. The taxi rental starts with 30 minutes prepaid.
+- **Choose how you pick up fares.** Take app bookings, wait at a taxi stand or respond to street hails. Street hails can include fare negotiation.
+- **Manage the rental.** Repair at a workshop or enable Auto Repair. Return the taxi at a hub or request collection.
+
+[Full changelog](CHANGELOG.md#v08-alpha--rydetaxi-and-rentals) · [Alpha testing and limitations](rydeme-partner/releases/v0.8/#testing)
+
+### v0.7 · Dynamic demand
 
 [Release notes](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.7) · [Verification and limitations](docs/testing/0.7-uat.md)
 
@@ -39,14 +49,14 @@ RydeME Partner is an independent ride-hailing career mod for GTA VI. Choose the 
 
 ## Installation
 
-**Upgrading a customised copy?** Read the [upgrade and rollback guide](rydeme-partner/releases/v0.7/) first.
+**Upgrading a customised copy?** Read the [upgrade and rollback guide](rydeme-partner/releases/v0.8/) first.
 
 1. Close GTA VI, the launcher and any tools that monitor your settings.
 2. Back up your `scripts` folder (including hidden files), profiles and story saves.
 3. Install the full [VISE 1.2.1 runner](https://github.com/letilav0/VISE/releases/tag/v1.2.1).
-4. Download the [RydeME v0.7 manual ZIP](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.7). Check its SHA-256 against the published checksum, then extract it outside the game folder.
+4. Download the [RydeME v0.8 Alpha manual ZIP](rydeme-partner/releases/v0.8/RydeMe.v0.8.0.zip). Check its SHA-256 against the published checksum, then extract it outside the game folder.
 5. Copy the extracted `scripts` folder into your main GTA VI folder. **Merge the folders** and overwrite only matching RydeME runtime files. Keep `scripts/.data`, your settings and other mods.
-6. Launch GTA VI and look for `v0.7.0 loaded` in `vise.log`.
+6. Launch GTA VI and look for `v0.8.0` in `vise.log`.
 
 ## RydeVans
 
