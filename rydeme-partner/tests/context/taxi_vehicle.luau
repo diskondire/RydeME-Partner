@@ -839,7 +839,7 @@ do
     check(not Tiers.rentalGate(cab,model,60) and not Tiers.returnRental(cab),"return clears registration")
     -- Office collection waits 50 s. Inject failures on the same outstanding
     -- return, then prove the healthy path still deletes exactly the empty cab.
-    local function officeReturn(persistent)
+    local function officeReturn(persistent,nearbyCollection)
         Tiers.clearRental()
         park,model,kit,held=C.taxiHub,sojourn,0x000EFAC4,false
         local empty=string.rep("\0",16)
@@ -904,8 +904,15 @@ do
         end
         Tiers.requestRental(1,model)
         press(0) press(0) held=true press(0)
-        park=C.officeBay
-        press(0) press(-1) press(1)
+        if nearbyCollection then
+            park={x=C.officeBay.x,y=C.officeBay.y-12,z=C.officeBay.z}
+            press(0)
+            check(Tiers.requestCollection(false):find("$100",1,true),"paid collection outside office bay")
+            Tiers.requestCollection(true) press(0)
+        else
+            park=C.officeBay
+            press(0) press(-1) press(1)
+        end
         held=false press(0) press(0) press(0)
         check(officeEntry==40000 and officeDrive and Tiers.canReserve(),"office worker collects returned cab")
         U.clock+=30 press(0)
@@ -946,6 +953,7 @@ do
         check(deletes==1 and wrong==0,"new driver blocks removal retry")
     end
     officeReturn(nil)
+    officeReturn(nil,true)
     for _,case in {"claim error","no-op","unknown claim"} do officeReturn(case) end
     modules.game_ui=priorUI
     Stats.generation,Stats.current=generation,currentSave

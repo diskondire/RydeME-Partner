@@ -934,20 +934,27 @@ local function collect(r:any)
     Hub.returns=Hub.returns or {}
     Hub.returns[r.cab]=a
     r.spawned,r.claimed=false,false
-    if r.remote then
-        a.remote=true
-        U.log("Taxi return / remote collection")
-        return
-    end
     local context=require("rydeme/dispatch/context")
-    local office=context.nearestTaxiHub(U.position(r.cab))
+    local pos=U.position(r.cab)
+    local office=context.nearestTaxiHub(pos)
+    local spot=if office==context.rentalOffice then context.officeWorker elseif office.spawnOnly then context.gellhornWorker else {x=-1892.336,y=-589.555,z=3.151,heading=3.427}
+    if r.remote then
+        -- The last driven vehicle can reappear with a new handle when
+        -- removed beside the player. Use the existing staffed handoff
+        -- within walking distance. Never target a replacement by position.
+        if not pos or math.abs(pos.z-spot.z)>2.5 or U.distance(pos,spot)>30 then
+            a.remote=true
+            U.log("Taxi return / remote collection")
+            return
+        end
+        U.log("Taxi return / collection near attendant")
+    end
     if office==context.rentalOffice then
         -- The attendant crosses roughly 32 metres to reach the office bay.
         a.enterSeconds=40
         a.deadline+=20
     end
-    a.workerSpot=if office==context.rentalOffice then context.officeWorker elseif office.spawnOnly then context.gellhornWorker else {x=-1892.336,y=-589.555,z=3.151,heading=3.427}
-    local spot=a.workerSpot
+    a.workerSpot=spot
     if H.create_ped_tracked and H.create_result and H.create_release then
         local ok,id=pcall(H.create_ped_tracked,attendant,spot.x,spot.y,spot.z-1,spot.heading)
         if ok and type(id)=="number" and id>0 then a.id=id end
