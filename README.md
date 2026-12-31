@@ -223,16 +223,6 @@ Compare the full route on your phone with the compact request on the road. This 
 
 When reporting a bug, include your game and mod versions, what you were doing, what you expected and what happened instead.
 
-## Project files
-
-| Documentation | Archive |
-| --- | --- |
-| [Research register](docs/research/README.md) · [Master coordination](docs/ai/MASTER-COORDINATION.md) · [Master specification](docs/ai/master-specification.md) | [Performance tests](docs/testing/performance-vise-0.9.5.md) · [HUD previews](docs/screenshots/0.4/hud/) · [Group ride](docs/screenshots/0.4/group-ride.png) · [Driver chooser](docs/screenshots/0.4/career-drivers.png) |
-
-Work on `develop` for development, testing, research and documentation. Stable public releases use `main`. See [branches and checkpoints](docs/ai/MASTER-COORDINATION.md#branches-and-checkpoints).
-
-[Game scripts](rydeme-partner/scripts/) | [Tests](rydeme-partner/tests/) | [Build tools](rydeme-partner/tools/) | [Release archive](rydeme-partner/releases/) | [Documentation and agent handoffs](docs/README.md)
-
 ## AI usage disclosure
 
 The project uses AI tools to assist with coding, refactoring, debugging, technical research, documentation, interface design, graphical assets, gameplay planning, code analysis and automated testing.
