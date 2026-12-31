@@ -1099,15 +1099,19 @@ local function stepReturn(a:any,stop:boolean):boolean
     if a.collectionPoint and a.left and not a.stopping and not a.donor and a.worker==attendant
         and a.workerClaimed and (a.claimed or a.spawned) and free==false and driver==a.ped and driver then
         local there=U.position(c)
-        if there and U.distance(there,a.collectionPoint)>40 and nonPlayer(driver)
+        -- Traffic can hold the driver near pickup past the boarding deadline.
+        -- Keep the driving task intact instead of ordering an exit in the road.
+        local timedOut=a.distant and U.clock>=a.deadline
+        if there and (U.distance(there,a.collectionPoint)>40 or timedOut) and nonPlayer(driver)
             and missionOwned(driver) and missionOwned(c) and returnClear(a,player,driver) then
             U.call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS","h,b->",driver,false)
             releaseWorker(a)
             handback(c)
-            U.log("Taxi return / departing collection released to traffic")
+            U.log(if timedOut then "Taxi return / delayed collection released to traffic" else "Taxi return / departing collection released to traffic")
             return true
         end
     end
+    if a.distant and a.left and a.ped and driver==a.ped then return false end
     if U.clock>=a.deadline and (a.remote or a.distant) and free==true and driver==emptySeat then
         -- Never force-delete a last driven remote taxi. Leave an uncollected
         -- empty vehicle to normal streaming if the attendant could not board.

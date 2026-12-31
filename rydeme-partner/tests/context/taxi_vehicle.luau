@@ -851,7 +851,7 @@ do
         H.current_vehicle=function() return if held or changed("player") then cab else nil end
         local scanBefore=Peds.scan
         H.create_ped_tracked=function(m,x,y,z)
-            if handoff=="far" then
+            if handoff=="far" or handoff=="traffic" then
                 check(m==valetModel and math.abs(x-park.x-14)<.01 and math.abs(z-park.z)<.01,"remote pavement")
                 return 79
             end
@@ -911,7 +911,7 @@ do
         press(0) press(0) held=true press(0)
         if nearbyCollection then
             park={x=C.officeBay.x,y=C.officeBay.y-12,z=C.officeBay.z}
-            if handoff=="far" then
+            if handoff=="far" or handoff=="traffic" then
                 park={x=park.x+160,y=park.y,z=park.z}
                 Peds.scan=function() return {count=0,handles={}} end
                 local before=vise.native.call
@@ -937,10 +937,10 @@ do
         check(officeEntry==40000 and officeDrive and Tiers.canReserve(),"office worker collects returned cab")
         if handoff then
             local start=park
-            park={x=start.x+75,y=start.y,z=start.z}
+            if handoff=="traffic" then U.clock+=51 else park={x=start.x+75,y=start.y,z=start.z} end
             failure="hidden passenger"
             press(0)
-            check(workerReleased==0 and handbacks==0,"unverified occupant blocks handoff")
+            check(workerReleased==0 and handbacks==0 and exitTasks==0,"unverified occupant blocks handoff")
             failure=""
             press(0)
             check(handbacks==1 and workerReleased==1 and deletes==0 and exitTasks==0,"departing collection released to traffic")
@@ -991,6 +991,7 @@ do
     officeReturn(nil,true)
     officeReturn(nil,true,true)
     officeReturn(nil,true,"far")
+    officeReturn(nil,true,"traffic")
     for _,case in {"claim error","no-op","unknown claim"} do officeReturn(case) end
     modules.game_ui=priorUI
     Stats.generation,Stats.current=generation,currentSave
