@@ -183,6 +183,9 @@ for _,arrows in {{37,38,39,40},{"DPAD_LEFT","DPAD_UP","DPAD_RIGHT","DPAD_DOWN"}}
         press(right,"Route to repair")
         press(down,"Route to repair")
         check(styles[958]=="primary" and not styles[1024],"repair only has the hub route")
+        press(up,"Auto Repair  Off  $325")
+        check(styles[864]=="primary" and styles[958]=="panel","only auto repair focused")
+        press(down,"Route to repair")
         check(not lines["UAT  < Standard timer >"] and not lines["UAT  < 60 seconds >"],"no billing test controls")
         q.collectionFee,q.body=100,100
         press(down,"Route to return bay")

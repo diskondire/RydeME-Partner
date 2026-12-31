@@ -8,8 +8,10 @@ local kit,kitReads,roadState,free=0,0,false,3
 local modules=loaded
 local far,loaded,height,slope=false,true,0,1
 local bodyHealth=1
+local engineHealth=1
 local base=vise.native.call
 vise.native.call=function(name,sig,a,b,c,d,e,...)
+    if name=="VEHICLE::GET_VEHICLE_ENGINE_HEALTH" then return engineHealth end
     if name=="VEHICLE::GET_VEHICLE_BODY_HEALTH" then return bodyHealth end
     if name=="VISE::_GET_VEHICLE_MOD_KIT_HASH" then
         assert(a==cab and sig=="h->u32")
@@ -432,6 +434,31 @@ do
             return api(k,s,b,d,...)
         end
         H.repair_vehicle=function(c) assert(c==cab) bodyHealth=1 repairs+=1 return true end
+        check(not Tiers.rentalSummary().autoRepair,"auto repair defaults off")
+        engineHealth=.72
+        check(Tiers.toggleAutoRepair():find("On") and Tiers.rentalSummary().repair==325,"auto repair premium")
+        for i=1,10 do U.clock+=.4 Tiers.hubTick(.1,false,false) end
+        check(repairs==0 and writes==0,"no automatic repair online")
+        local oldSpeed=U.speed
+        U.speed=function() return 5 end
+        for i=1,10 do press(0) end
+        U.speed=oldSpeed
+        check(repairs==0 and writes==0,"no repair in motion")
+        blocked=false
+        H.repair_vehicle=function() repairs+=1 return true end
+        for i=1,7 do press(0) end
+        check(repairs==1 and writes==0 and Tiers.rentalRefusal()=="Confirming repair.","verify engine before billing")
+        engineHealth=nil press(0)
+        check(writes==0 and Tiers.rentalRefusal()=="Confirming repair.","missing engine cannot confirm payment")
+        engineHealth=1
+        press(0) press(0)
+        check(bank==275 and writes==1 and repairs==1 and Tiers.repairDue(cab)==0,"single automatic $325 debit")
+        engineHealth=.72
+        for i=1,9 do press(0) end
+        check(writes==1 and repairs==1 and not Tiers.rentalSummary().autoRepair,"low balance stops retries")
+        engineHealth=1
+        bank,writes,repairs,blocked=600,0,0,true
+        H.repair_vehicle=function(c) assert(c==cab) bodyHealth=1 repairs+=1 return true end
         bodyHealth=0.72 press(0)
         check(not prompt and not Tiers.requestCollection(false):find("Return here"),"no roadside repair or damaged collection")
         park=C.taxiReturn press(0)
@@ -714,6 +741,12 @@ do
         held=true press(0)
         check(Tiers.rentalSummary().waiver and Tiers.rentalSummary().rate==52,"waiver locked on lease")
         check(bank==948 and writes==1,"single combined rent and premium")
+        check(not Tiers.rentalSummary().autoRepair,"new lease does not inherit auto repair")
+        Tiers.toggleAutoRepair()
+        bodyHealth=.6
+        for i=1,8 do press(0) end
+        check(bodyHealth==1 and writes==1 and bank==948,"automatic waiver repair remains free")
+        Tiers.toggleAutoRepair()
         park=C.taxiReturn
         H.repair_vehicle=function() return true end
         bodyHealth=.50 press(0)
@@ -1099,6 +1132,14 @@ for _,pair in {fleet[1],fleet[2],fleet[3],{stanier,0xC9034744},{sojourn,0x000EFA
         end
 
         check(Tiers.valid(cab,quote,nil,true),"85 percent valid")
+        bodyHealth,engineHealth=1,.849
+        check(Tiers.rentalRefusal() and not Tiers.valid(cab,quote,nil,true),"engine alone blocks service below 85")
+        check(Tiers.repairDue(cab)==250 and not Tiers.returnRental(cab),"engine damage requires repair")
+        engineHealth=.85
+        check(Tiers.valid(cab,quote,nil,true),"engine at threshold is eligible")
+        engineHealth=nil
+        check(not Tiers.valid(cab,quote,nil,true) and Tiers.rentalRefusal(),"unknown engine cannot qualify")
+        engineHealth=1
         bodyHealth=0.849
         check(Tiers.rentalRefusal() and Tiers.rentalRefusal():find("85%% required"),"damaged rental blocks sign-in")
         check(not Tiers.valid(cab,quote,nil,true) and not Tiers.choose(profile()),"withdraw damaged rental")

@@ -21,7 +21,7 @@ const glyph = 'rdyeme_glyphs', label = 'rdyeme_labels'
 const optimized = {
   // Demand map and Dispatcher alerts change the scrollbar in Configuration (37).
   // v0.7.0 changes seven version captions vs e5b0549, each with six glyph draws.
-  phone: '68715fa3f129d5f6210d857a625f3883fce83382ef8f94e3749f76277c58ea96',
+  phone: '3286f0fe034aed84acd8583400e9734b7ef4e4e593e8883250809aa2f137b552',
   hud: 'ff6e38df47967bae27d0313917d44c7cafdc844d83782f46d48d825017da1410'
 }
 const reference = {
@@ -90,8 +90,9 @@ for (const mode of Object.keys(reference)) {
     ? capture(mode, ['--no-labels','--reference-geometry']) : original
   const expected = { ...reference[mode] }
   if (!baseline && mode==='phone') Object.assign(expected, {
-    sprites: 16478, glyphs: 13462, peak: 474,
-    hash: '8062540be74dc5e5e6b94642f06e4fdeb55f5eeb46633c743001a92946ab08bc'
+    // Removing -dev.1 from seven version captions saves 42 glyphs.
+    sprites: 16436, glyphs: 13420, peak: 474,
+    hash: '0a63f9498196c4a99cf61124f7e583ce0933806719eb6923860780b84ff22c32'
   })
   if (!baseline && mode==='hud') Object.assign(expected, {
     sprites: 3950, glyphs: 3615,

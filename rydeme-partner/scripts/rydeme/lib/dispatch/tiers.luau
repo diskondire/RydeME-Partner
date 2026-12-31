@@ -169,7 +169,7 @@ end
 
 -- World-local leases originate only from confirmed hub stock or a tracked spawn.
 -- Never reconstruct a lease from the player's location, paint or model.
-local RENTAL_MIN_BODY,REPAIR_FEE=85,250
+local RENTAL_MIN_HEALTH,REPAIR_FEE=85,250
 local rental:any=nil
 local Hub:any={period=1800,scanAt=0,index=1}
 -- Remember the native readback, not the requested float coordinates.
@@ -193,6 +193,12 @@ end
 function M.coveredRate(price:number):number
     return price+math.floor(price*0.3+0.5)
 end
+local AUTO_FEE=math.floor(REPAIR_FEE*1.30+0.5)
+local function rentalHealth(cab:string):number?
+    local health,body,engine=Condition.inspect(cab)
+    -- Require both readings for rental eligibility and repair verification.
+    return if body and engine then health else nil
+end
 local function repairPrice(r:any,body:number?):number
     if r.invoice then return r.invoiceAmount or REPAIR_FEE end
     return if r.waiver and body and body>=50 then 0 else REPAIR_FEE
@@ -211,16 +217,16 @@ end
 function M.repairDue(cab:string):number
     local r=rental
     if not r or r.cab~=cab or r.driver~=Profiles.id then return 0 end
-    local _,body=Condition.inspect(cab)
+    local body=rentalHealth(cab)
     -- Damage alone is not an invoice. A garage may have fixed it independently.
-    if body then r.due=body<RENTAL_MIN_BODY or r.invoice==true end
+    if body then r.due=body<RENTAL_MIN_HEALTH or r.invoice==true end
     return if r.due then REPAIR_FEE else 0
 end
 function M.settleRepair(cab:string,pay:(number)->boolean):boolean
     local r=rental
     if not r or r.cab~=cab or r.driver~=Profiles.id or r.settling or not r.invoice or r.uncertain then return false end
-    local _,body=Condition.inspect(cab)
-    if not body or body<RENTAL_MIN_BODY or not fitted(r) then return false end
+    local body=rentalHealth(cab)
+    if not body or body<RENTAL_MIN_HEALTH or not fitted(r) then return false end
     r.settling=true
     local ok,paid=pcall(pay,r.invoiceAmount or REPAIR_FEE)
     r.settling=false
@@ -257,8 +263,8 @@ function M.registerHubRental(task:any):boolean
     if rental or Hub.refund or Hub.paymentLocked or not task or not task.done or task.status~="ready" or type(task.entity)~="string" then return false end
     local v=Cabs.inspect(task.entity)
     if v.reason or not v.taxiFit then return false end
-    local _,body=Condition.inspect(task.entity)
-    if not body or body<RENTAL_MIN_BODY then return false end
+    local body=rentalHealth(task.entity)
+    if not body or body<RENTAL_MIN_HEALTH then return false end
     local rate=nil
     for _,row in Fleet do
         if string.lower(row.model)==string.lower(v.model) then rate=row.rate break end
@@ -272,13 +278,13 @@ function M.rentalGate(cab:string,model:string,body:number?):string?
     if not r or r.cab~=cab or r.model~=string.lower(model) then return nil end
     if r.driver~=Profiles.id then return "Taxi rented by another driver" end
     if (r.bill or 0)>0 then return "You owe $"..r.bill.." for your rental." end
-    if not body then return "Rental body health unavailable" end
-    if body<RENTAL_MIN_BODY then
+    if not body then return "Rental health unavailable" end
+    if body<RENTAL_MIN_HEALTH then
         r.due=true
-        return "Taxi body "..math.floor(body).."%: 85% required. Visit a garage."
+        return "Taxi health "..math.floor(body).."%: 85% required. Visit a garage."
     end
     r.due=r.invoice==true
-    if r.due then return "Pay the $"..REPAIR_FEE.." repair fee at a garage." end
+    if r.due then return "Pay the $"..(r.invoiceAmount or REPAIR_FEE).." repair fee at a garage." end
     return nil
 end
 
@@ -288,7 +294,7 @@ function M.rentalRefusal():string?
     if r.verifying then return "Confirming repair." end
     if not r.started then return "Collect your reserved taxi first." end
     if not U.exists(r.cab) then return "Rental vehicle unavailable." end
-    local _,body=Condition.inspect(r.cab)
+    local body=rentalHealth(r.cab)
     return M.rentalGate(r.cab,r.model,body)
 end
 
@@ -311,8 +317,8 @@ local function usable(cab:string,model:string,checkout:boolean?):(boolean,string
         local _,kit=U.call("VISE::_GET_VEHICLE_MOD_KIT_HASH","h->u32",cab)
         return false,"unverified kit "..tostring(kit)
     end
-    local _,body=Condition.inspect(cab)
-    return body~=nil and body>=RENTAL_MIN_BODY,"body "..tostring(body)
+    local body=rentalHealth(cab)
+    return body~=nil and body>=RENTAL_MIN_HEALTH,"body "..tostring(body)
 end
 
 local function stock(site:any,skip:string?)
@@ -489,10 +495,10 @@ local function transfer(r:any,delta:number):boolean
     return false
 end
 local function debit(r:any,amount:number):boolean
-    if amount~=r.rate and amount~=REPAIR_FEE and amount~=COLLECTION_FEE then return false end
+    if amount~=r.rate and amount~=REPAIR_FEE and amount~=AUTO_FEE and amount~=COLLECTION_FEE then return false end
     if not transfer(r,-amount) then return false end
     if not Profiles.dev() then
-        U.log(string.format("Rental debit verified / %s / %s / $%d",r.name or r.model,if amount==REPAIR_FEE then "repair" elseif amount==COLLECTION_FEE then "collection" else "rent",amount))
+        U.log(string.format("Rental debit verified / %s / %s / $%d",r.name or r.model,if amount==AUTO_FEE then "auto repair" elseif amount==REPAIR_FEE then "repair" elseif amount==COLLECTION_FEE then "collection" else "rent",amount))
     end
     return true
 end
@@ -711,10 +717,11 @@ local function finishRepair(r:any)
     local v=r.verifying
     local charged=false
     if v then
-        local _,now=Condition.inspect(r.cab)
-        if not now or now<RENTAL_MIN_BODY then
+        local now=rentalHealth(r.cab)
+        if not now or now<RENTAL_MIN_HEALTH then
             if U.clock<v.untilAt then return end
             r.verifying=nil
+            if v.automatic then r.autoRepair=false end
             message("Repair not confirmed. No rental fee taken.")
             return
         end
@@ -739,12 +746,23 @@ local function finishRepair(r:any)
         receipt("RydeTaxi repair",price,if price==0 then "Covered by your collision waiver." else "Your taxi is ready for work.")
     else message("Check your balance before retrying payment.") end
 end
-local function repairTaxi(r:any)
-    if r.verifying or r.repairing or r.settling or r.paying or r.uncertain or not atWorkshop(r) or M.repairDue(r.cab)==0 then return end
-    local _,body=Condition.inspect(r.cab)
+function M.toggleAutoRepair():string
+    local r=rental
+    if not r or not r.started or r.driver~=Profiles.id or r.exiting or r.verifying or r.uncertain or r.paying or r.bill>0 then
+        return "Auto Repair unavailable."
+    end
+    r.autoRepair=not r.autoRepair
+    r.parkedSince=nil
+    return if r.autoRepair then "On for this rental. Park offline to repair." else "Auto Repair off."
+end
+
+local function repairTaxi(r:any,automatic:boolean?)
+    if r.verifying or r.repairing or r.settling or r.paying or r.uncertain or (not automatic and not atWorkshop(r)) or M.repairDue(r.cab)==0 then return end
+    local body=rentalHealth(r.cab)
     if not body then message("Cannot check taxi damage.") return end
     local price=repairPrice(r,body)
-    if price~=r.quote then message("Repair quote changed.") return end
+    if automatic and price>0 then price=AUTO_FEE end
+    if not automatic and price~=r.quote then message("Repair quote changed.") return end
     if not fitted(r) then message("Unable to verify rental.") return end
     local bank=0x545AA73A
     local before=nil
@@ -755,13 +773,13 @@ local function repairTaxi(r:any)
         end
         before=n
     end
-    if body<RENTAL_MIN_BODY then
+    if body<RENTAL_MIN_HEALTH then
         r.repairing=true
         local ok,fixed=pcall(require("vise_helpers").repair_vehicle,r.cab)
         r.repairing=false
         if not ok or not fixed then message("Repair failed. Check your taxi.") return end
         -- VISE applies body health on the following physics frame.
-        r.verifying={untilAt=U.clock+2,price=price,before=before}
+        r.verifying={untilAt=U.clock+2,price=price,before=before,automatic=automatic}
     end
     finishRepair(r)
 end
@@ -898,7 +916,7 @@ local function desk(action:string,site:any,r:any)
         rows[1]="Pay $"..price.." now  /  "..Fleet[Hub.index].name
         rows[2]="Pay $"..M.coveredRate(price).." now  /  With waiver"
         rows[3]="Back"
-        message("First 30 min prepaid. Cancel before pickup for refund. Waiver covers 50-84% body.")
+        message("First 30 min prepaid. Cancel before pickup for refund. Waiver covers 50-84% health.")
     end
     if Profiles.dev() then message("Test mode. No money will be deducted.") end
     showMenu(rows,1)
@@ -1301,8 +1319,8 @@ function M.requestCollection(confirm:boolean):string
     end
     if insideBay(pos) then r.confirmUntil=nil return "Use the free return prompt in this bay." end
     if not fitted(r) then r.confirmUntil=nil return "Unable to verify rental." end
-    local _,body=Condition.inspect(r.cab)
-    if not body or body<RENTAL_MIN_BODY or r.invoice then return "Repair your taxi first." end
+    local body=rentalHealth(r.cab)
+    if not body or body<RENTAL_MIN_HEALTH or r.invoice then return "Repair your taxi first." end
     if not confirm or U.clock>=(r.confirmUntil or 0) then
         r.confirmUntil=U.clock+8
         return "Return here for $"..COLLECTION_FEE.."? Free at any hub."
@@ -1316,10 +1334,10 @@ local function beginCollection(r:any,ped:string,offline:boolean,busy:boolean,dri
     local untilAt=r.collectRequested
     r.collectRequested=nil
     local pos=U.position(r.cab)
-    local _,body=Condition.inspect(r.cab)
+    local body=rentalHealth(r.cab)
     local ok,n=U.call("VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS","h,b,b->i32",r.cab,false,true)
     if not driving or not offline or busy or not ok or n~=0 or not pos or insideBay(pos)
-        or U.clock>=untilAt or U.speed(r.cab)>=0.5 or not body or body<RENTAL_MIN_BODY
+        or U.clock>=untilAt or U.speed(r.cab)>=0.5 or not body or body<RENTAL_MIN_HEALTH
         or r.invoice or r.bill>0 or r.uncertain or r.paying or r.settling or not fitted(r) then
         message("Collection cancelled. Park offline with no passengers.") return
     end
@@ -1360,7 +1378,7 @@ local function finishReturn(r:any,ped:string,cab:string?)
     local read,n=U.call("VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS","h,b,b->i32",r.cab,false,true)
     if not ok or not free or not read or n~=0 or U.speed(r.cab)>0.5 then return end
     local pos=U.position(r.cab)
-    local _,body=Condition.inspect(r.cab)
+    local body=rentalHealth(r.cab)
     if not pos or not body or r.bill>0 or r.settling or M.repairDue(r.cab)>0 or (not r.remote and not insideBay(pos)) or not fitted(r) then
         r.exiting,r.remote=nil,nil
         message("Return cancelled. Check the taxi and your bill.") return
@@ -1555,6 +1573,10 @@ local function hubTick(dt:number,offline:boolean,busy:boolean)
         else
             M.rentalTime(dt,driving)
             if r.collectRequested then beginCollection(r,ped,offline,busy,driving) return end
+            if r.autoRepair and offline and driving and not busy and not r.invoice and r.bill==0
+                and not r.uncertain and U.speed(r.cab)<0.1 then
+                r.parkedSince=r.parkedSince or U.clock
+            else r.parkedSince=nil end
         end
         if not driving and not (near and not r.started and not r.entered) then closeHub() return end
         near=math.abs(site.z-at.z)<2.8 and U.distance(at,site)<=64
@@ -1573,8 +1595,19 @@ local function hubTick(dt:number,offline:boolean,busy:boolean)
     end
     local repair=r and r.started and r.bill==0 and offline and M.repairDue(r.cab)>0
     if repair then
+        if r.parkedSince and U.clock-r.parkedSince>=2 and not r.invoice then
+            local ok,n=U.call("VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS","h,b,b->i32",r.cab,false,true)
+            if ok and n==0 then
+                closeHub()
+                r.parkedSince=nil
+                repairTaxi(r,true)
+                -- Do not loop failed repairs or payments. Invoices retain their original price.
+                if not r.verifying and (r.invoice or r.due) then r.autoRepair=false end
+                return
+            end
+        end
         if not atWorkshop(r) or r.uncertain then closeHub() return end
-        local _,body=Condition.inspect(r.cab)
+        local body=rentalHealth(r.cab)
         local quote=repairPrice(r,body)
         if r.quote~=quote then closeHub() r.quote=quote end
     elseif r and r.bill==0 and not (near and offline) then closeHub() return end
@@ -1627,7 +1660,7 @@ function M.rentalSummary():any
     local office=context.nearestTaxiHub(if ped then U.position(ped) else nil)
     if Hub.app and Hub.app.index~=1 then office=context.taxiHub end
     local spec:any={fleet=Fleet,service="RydeTaxi",location=office.label,destination=office,
-        rate=if r then r.rate elseif Hub.app then Fleet[Hub.app.index].rate else Fleet[1].rate,minutes=Hub.period/60,minimum=RENTAL_MIN_BODY,repair=REPAIR_FEE}
+        rate=if r then r.rate elseif Hub.app then Fleet[Hub.app.index].rate else Fleet[1].rate,minutes=Hub.period/60,minimum=RENTAL_MIN_HEALTH,repair=REPAIR_FEE}
     if Hub.refund then
         local due=Hub.refund
         if due.driver~=Profiles.id then spec.otherDriver=true return spec end
@@ -1656,17 +1689,20 @@ function M.rentalSummary():any
     spec.reserved=not r.started
     spec.canCancel=not r.started and not r.entered
     spec.canTest=r.started and not r.verifying and not r.exiting and r.bill==0 and not r.uncertain
+    spec.autoRepair=r.autoRepair==true
+    spec.autoFee=AUTO_FEE
     spec.fast=r.testSeconds~=nil
     spec.remaining=math.max(0,math.ceil(if r.started then math.min(r.testSeconds or Hub.period,Hub.period-r.seconds) else r.untilAt-U.clock))
     spec.bill=r.bill
     spec.uncertain=r.uncertain
     if U.clock>=(r.bodyAt or 0) then
         r.bodyAt=U.clock+1
-        local _,body=Condition.inspect(r.cab)
+        local body=rentalHealth(r.cab)
         r.lastBody=body
     end
     spec.body=r.lastBody
     spec.repair=repairPrice(r,spec.body)
+    if r.autoRepair and not r.invoice and spec.repair>0 then spec.repair=AUTO_FEE end
     spec.due=r.invoice or (spec.body and spec.body<spec.minimum) or (not spec.body and r.due)
     if r.started and not r.atWheel then
         spec.destination=U.position(r.cab) or spec.destination
@@ -1831,13 +1867,13 @@ end
 local lastVehicle,lastLogged="",-60
 function M.check(cab: string, quiet: boolean?, passive:boolean?): any
     local v: any = Cabs.inspect(cab,passive)
-    local condition,body=Condition.inspect(cab)
+    local condition,body,engine=Condition.inspect(cab)
     v.condition=condition
     v.hubRental=rental~=nil and rental.cab==cab and rental.name~=nil
     if v.hubRental and (not v.taxiFit or v.model~=rental.rawModel) then
         v.reason=v.reason or "Unable to verify rental."
     end
-    if v.taxiFit then v.rentalGate=M.rentalGate(cab,v.model,body) end
+    if v.taxiFit then v.rentalGate=M.rentalGate(cab,v.model,if body and engine then condition else nil) end
     local profile = M.classify(v)
     profile.rentalGate=v.rentalGate
     if Vans.enabled() then
