@@ -928,6 +928,25 @@ local function returnObjective(bay:any?)
 end
 
 local attendant="0x6C7F0ABD02029174" -- Maria 02, a_f_x_aa_genpoprural_casual_xxl_low_00  vise-validate: model-hash
+local function collectionSpot(pos:any)
+    local peds=require("rydeme/passengers/peds")
+    for _,dir in {{1,0},{-1,0},{0,1},{0,-1}} do
+        local out=buffer.create(16)
+        local ok,found=U.call("PATH::GET_SAFE_COORD_FOR_PED","v3,b,buf,i32->b",
+            pos.x+dir[1]*14,pos.y+dir[2]*14,pos.z,true,out,13)
+        if not ok or not found then continue end
+        local x,y,z=buffer.readf32(out,0),buffer.readf32(out,4),buffer.readf32(out,8)
+        local dist=(x-pos.x)^2+(y-pos.y)^2
+        if not (dist>=8^2 and dist<=24^2 and math.abs(z-pos.z)<2.5) then continue end
+        local read,road=U.call("PATH::IS_POINT_ON_ROAD","v3->b",x,y,z)
+        if not read or road~=false then continue end
+        local people,cars=peds.scan(x,y,z,2,1),peds.scan(x,y,z,3,2,"MISC::_GET_VEHICLE_FROM_INDEXED_ITEM")
+        if people.count==0 and cars.count==0 and not people.err and not cars.err then
+            return {x=x,y=y,z=z+1,heading=math.atan2(x-pos.x,pos.y-y)}
+        end
+    end
+end
+
 local function collect(r:any)
     local H=require("vise_helpers")
     local a:any={cab=r.cab,model=r.rawModel,claimed=r.claimed,spawned=r.spawned,deadline=U.clock+30,wait=U.clock+4}
@@ -943,14 +962,20 @@ local function collect(r:any)
         -- removed beside the player. Use the existing staffed handoff
         -- within walking distance. Never target a replacement by position.
         if not pos or math.abs(pos.z-spot.z)>2.5 or U.distance(pos,spot)>30 then
-            a.remote=true
-            U.log("Taxi return / remote collection")
-            return
+            spot=pos and collectionSpot(pos)
+            if not spot then
+                a.remote=true
+                U.log("Taxi return / no safe collection pavement")
+                return
+            end
+            a.distant=true
+            U.log("Taxi return / distant collection attendant")
+        else
+            U.log("Taxi return / collection near attendant")
         end
         a.collectionPoint=pos
-        U.log("Taxi return / collection near attendant")
     end
-    if office==context.rentalOffice then
+    if a.distant or office==context.rentalOffice then
         -- The attendant crosses roughly 32 metres to reach the office bay.
         a.enterSeconds=40
         a.deadline+=20
@@ -1083,6 +1108,15 @@ local function stepReturn(a:any,stop:boolean):boolean
             return true
         end
     end
+    if U.clock>=a.deadline and (a.remote or a.distant) and free==true and driver==emptySeat then
+        -- Never force-delete a last driven remote taxi. Leave an uncollected
+        -- empty vehicle to normal streaming if the attendant could not board.
+        if not returnClear(a,player,emptySeat) then return false end
+        releaseWorker(a)
+        if (a.spawned or a.claimed) and missionOwned(c) then handback(c) end
+        U.log("Taxi return / empty collection released to world")
+        return true
+    end
     if U.clock>=a.deadline then
         if free~=true or driver~=emptySeat then
             if free==false and a.ped and driver==a.ped and U.clock>=(a.leaveAt or 0) then
@@ -1148,13 +1182,13 @@ local function stepReturn(a:any,stop:boolean):boolean
         U.log("Taxi return / removal attempt "..a.deletes)
         return false
     end
-    if a.remote then return false end
+    if a.remote or (a.distant and not a.ped) then return false end
     if a.ped and not a.donor and free and not a.left and a.enter and U.clock>=a.enter+(a.enterSeconds or 20)+2 then
         releaseWorker(a)
         a.enter=nil
         U.log("Taxi return / boarding stalled, trying donor")
     end
-    if not a.ped and free and not a.left and U.clock>=(a.retry or 0) then
+    if not a.distant and not a.ped and free and not a.left and U.clock>=(a.retry or 0) then
         a.retry=U.clock+2
         local Peds=require("rydeme/passengers/peds")
         local spot=a.workerSpot

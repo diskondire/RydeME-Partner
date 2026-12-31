@@ -849,7 +849,12 @@ do
         local handbacks,exitTasks=0,0
         local function changed(kind) return claimed and failure==kind end
         H.current_vehicle=function() return if held or changed("player") then cab else nil end
+        local scanBefore=Peds.scan
         H.create_ped_tracked=function(m,x,y,z)
+            if handoff=="far" then
+                check(m==valetModel and math.abs(x-park.x-14)<.01 and math.abs(z-park.z)<.01,"remote pavement")
+                return 79
+            end
             check(m==valetModel and x==C.officeWorker.x and y==C.officeWorker.y and z==C.officeWorker.z-1,"office worker start")
             return 79
         end
@@ -906,6 +911,21 @@ do
         press(0) press(0) held=true press(0)
         if nearbyCollection then
             park={x=C.officeBay.x,y=C.officeBay.y-12,z=C.officeBay.z}
+            if handoff=="far" then
+                park={x=park.x+160,y=park.y,z=park.z}
+                Peds.scan=function() return {count=0,handles={}} end
+                local before=vise.native.call
+                vise.native.call=function(k,s,...)
+                    if k=="PATH::GET_SAFE_COORD_FOR_PED" then
+                        local x,y,z,_,out,flags=...
+                        assert(flags==13)
+                        buffer.writef32(out,0,x) buffer.writef32(out,4,y) buffer.writef32(out,8,z)
+                        return true
+                    end
+                    if k=="PATH::IS_POINT_ON_ROAD" then return false end
+                    return before(k,s,...)
+                end
+            end
             press(0)
             check(Tiers.requestCollection(false):find("$100",1,true),"paid collection outside office bay")
             Tiers.requestCollection(true) press(0)
@@ -925,6 +945,7 @@ do
             press(0)
             check(handbacks==1 and workerReleased==1 and deletes==0 and exitTasks==0,"departing collection released to traffic")
             U.clock+=60 press(0)
+            Peds.scan=scanBefore
             check(handbacks==1 and workerReleased==1 and deletes==0,"no later delete after release")
             H.create_ped_tracked,H.create_result,H.create_release=oldCreate,oldResult,oldRelease
             return
@@ -969,6 +990,7 @@ do
     officeReturn(nil)
     officeReturn(nil,true)
     officeReturn(nil,true,true)
+    officeReturn(nil,true,"far")
     for _,case in {"claim error","no-op","unknown claim"} do officeReturn(case) end
     modules.game_ui=priorUI
     Stats.generation,Stats.current=generation,currentSave
