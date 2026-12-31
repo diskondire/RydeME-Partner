@@ -19,6 +19,14 @@ The main screen uses a dark translucent-style surface, purple focus treatment, c
 
 Use the existing canonical vehicle and dispatch eligibility rules, not the sample HTML data. Preserve current capacity policy (XL classification does not automatically increase ordinary ride passenger limits). Show only fleets available at the current depot and applicable to the installed product. Preserve existing rental ownership, billing and return behavior. Do not change dispatch eligibility by adding a presentation category.
 
+## Rental fleet TODO — Shuttle van
+
+- [ ] Add the Vapid Shuttle van to the rental fleet at applicable rental locations, including the airport rental location where supported.
+- [ ] Display it in the Vans category and derive its actual service eligibility from the canonical vehicle registry.
+- [ ] Verify vehicle model, depot spawn/collection clearance, passenger capacity, rental pricing, protection options and return flow before marking complete.
+
+Exact depot allocation and pricing remain to be confirmed. This is a rental availability requirement, not authorization to implement a separate Shuttle service or luggage system.
+
 ## Add-on configuration
 
 | Option | Proposed behavior |
