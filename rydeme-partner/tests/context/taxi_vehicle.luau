@@ -839,7 +839,7 @@ do
     check(not Tiers.rentalGate(cab,model,60) and not Tiers.returnRental(cab),"return clears registration")
     -- Office collection waits 50 s. Inject failures on the same outstanding
     -- return, then prove the healthy path still deletes exactly the empty cab.
-    local function officeReturn(persistent,nearbyCollection)
+    local function officeReturn(persistent,nearbyCollection,handoff)
         Tiers.clearRental()
         park,model,kit,held=C.taxiHub,sojourn,0x000EFAC4,false
         local empty=string.rep("\0",16)
@@ -877,7 +877,7 @@ do
                 if changed("unknown claim") then return nil end
                 return claimed and failure~="no-op"
             elseif k=="ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then
-                if a==cab and failure~="" then
+                if a==cab and (handoff or failure~="") then
                     claims+=1
                     if failure=="claim error" then error("office claim failed") end
                     claimed=true
@@ -915,6 +915,20 @@ do
         end
         held=false press(0) press(0) press(0)
         check(officeEntry==40000 and officeDrive and Tiers.canReserve(),"office worker collects returned cab")
+        if handoff then
+            local start=park
+            park={x=start.x+75,y=start.y,z=start.z}
+            failure="hidden passenger"
+            press(0)
+            check(workerReleased==0 and handbacks==0,"unverified occupant blocks handoff")
+            failure=""
+            press(0)
+            check(handbacks==1 and workerReleased==1 and deletes==0 and exitTasks==0,"departing collection released to traffic")
+            U.clock+=60 press(0)
+            check(handbacks==1 and workerReleased==1 and deletes==0,"no later delete after release")
+            H.create_ped_tracked,H.create_result,H.create_release=oldCreate,oldResult,oldRelease
+            return
+        end
         U.clock+=30 press(0)
         check(deletes==0 and wrong==0 and workerReleased==0,"office extends deadline")
         U.clock+=21
@@ -954,6 +968,7 @@ do
     end
     officeReturn(nil)
     officeReturn(nil,true)
+    officeReturn(nil,true,true)
     for _,case in {"claim error","no-op","unknown claim"} do officeReturn(case) end
     modules.game_ui=priorUI
     Stats.generation,Stats.current=generation,currentSave

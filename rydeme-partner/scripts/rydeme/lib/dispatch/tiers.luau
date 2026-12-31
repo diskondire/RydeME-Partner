@@ -947,6 +947,7 @@ local function collect(r:any)
             U.log("Taxi return / remote collection")
             return
         end
+        a.collectionPoint=pos
         U.log("Taxi return / collection near attendant")
     end
     if office==context.rentalOffice then
@@ -1067,6 +1068,20 @@ local function stepReturn(a:any,stop:boolean):boolean
     end
     if a.ped and (not U.exists(a.ped) or U.model_of(a.ped)~=a.worker or a.ped==H.player_ped()) then
         a.ped,a.enter=nil,nil
+    end
+    -- Deleting the last driven taxi can cause a new vehicle to appear at
+    -- pickup. Release a verified departing crew to ambient traffic instead.
+    if a.collectionPoint and a.left and not a.stopping and not a.donor and a.worker==attendant
+        and a.workerClaimed and (a.claimed or a.spawned) and free==false and driver==a.ped and driver then
+        local there=U.position(c)
+        if there and U.distance(there,a.collectionPoint)>40 and nonPlayer(driver)
+            and missionOwned(driver) and missionOwned(c) and returnClear(a,player,driver) then
+            U.call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS","h,b->",driver,false)
+            releaseWorker(a)
+            handback(c)
+            U.log("Taxi return / departing collection released to traffic")
+            return true
+        end
     end
     if U.clock>=a.deadline then
         if free~=true or driver~=emptySeat then
