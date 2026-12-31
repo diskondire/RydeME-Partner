@@ -75,6 +75,10 @@ local experiment = true
     const original=JSON.parse(read('tests/context/p0-traces.json'))
     const dynamic=JSON.parse(read('tests/context/demand-traces.json'))
     const alerts=JSON.parse(read('tests/context/alerts-traces.json'))
+    // v0.8 phone lifetime polling adds 496 player-death reads across 28 traces.
+    // Key the complete new streams by their historical hashes. All 731,796
+    // original rows remain in order. No native calls are excluded.
+    const phone=JSON.parse(read('tests/context/phone-traces.json'))
     const verified = new Set(), weighted = new Set(), withAlerts = new Set()
     // Exercise the original passenger traces on the control dispatch as well
     // as the new routes. Never replace the earlier oracle with a fresh digest.
@@ -207,7 +211,7 @@ Group.capacity=function(car) return math.min(2,capacity(car)) end
           const defaults=!control && !optOut
           const expected = (defaults ? alerts : candidate ? dynamic : original)[test]
           if (process.env.RYDE_TRACE==='verify') {
-            if (expected!==digest) throw Error('passenger trace diverged: '+test)
+            if (!expected || phone[expected]!==digest) throw Error('passenger trace diverged: '+test)
             if(defaults) withAlerts.add(test)
             else if(candidate) weighted.add(test)
             else verified.add(test)

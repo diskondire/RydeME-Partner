@@ -68,7 +68,7 @@ loaded["rydeme/ui/phone"]=nil
 loaded["rydeme/notifications/card"]=nil
 local phoneDraw=require("rydeme/ui/phone")
 phoneDraw.frame=function(_,paint) paint() return true end
--- Replay the four old quadrants only for the two audited request captures.
+-- Replay the two reference half discs only for the two audited request captures.
 if referenceGeometry then
     local circle=phoneDraw.circle
     phoneDraw.circle=function(x,y,r,c,a)
