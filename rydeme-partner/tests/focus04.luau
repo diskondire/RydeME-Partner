@@ -181,10 +181,13 @@ for _,arrows in {{37,38,39,40},{"DPAD_LEFT","DPAD_UP","DPAD_RIGHT","DPAD_DOWN"}}
         check(lines.Allander and lines["Auto-pay in"],"active rental stays selected")
         q.canTest=true
         press(right,"Route to repair")
+        press(down,"Route to repair")
+        check(styles[958]=="primary" and not styles[1024],"repair only has the hub route")
         check(not lines["UAT  < Standard timer >"] and not lines["UAT  < 60 seconds >"],"no billing test controls")
         q.collectionFee,q.body=100,100
         press(down,"Route to return bay")
         press(down,"Return here  $100")
+        check(styles[934]=="panel" and styles[1024]=="primary","collection alone highlighted")
         local request=tiers.requestCollection
         local requests=0
         tiers.requestCollection=function(confirm)

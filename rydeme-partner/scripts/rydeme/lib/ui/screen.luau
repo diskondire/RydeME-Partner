@@ -2482,7 +2482,7 @@ function M.rentals(a:number)
         row(766,"Repair fee",if cover then "$0 at 50-84%" else "$"..q.repair)
     end
     local collect=q.canTest and q.collectionFee and not q.locate and not repair
-    local extra=collect or (browse and not q.otherDriver) or q.canCall or q.roadside
+    local extra=collect or (browse and not q.otherDriver)
     if q.canTest and cursor==1 then cursor=2 end
     if not extra and cursor==3 then cursor=if q.canTest then 2 else 1 end
     if not collect or cursor~=3 or not q.confirmCollection then M.confirmCollection=false end
@@ -2497,9 +2497,7 @@ function M.rentals(a:number)
         elseif q.reserved then "Cancel before pickup for a full refund."
         elseif bill then "Payment failed. Stop and close the phone to retry."
         elseif q.locate then "Find your rented taxi to resume driving."
-        elseif q.roadside then "Stay parked until the mechanic finishes."
-        elseif q.canCall then "Park offline. Pay only after the repair."
-        elseif repair then "Park offline at a garage or a taxi bay."
+        elseif repair then "Go offline and park in the taxi repair bay."
         elseif q.inReturnBay then "Close phone and select Return taxi for free."
         elseif collect and M.confirmCollection then M.collectionPrompt
         elseif collect and cursor==3 then "Park offline. Return at any hub for free."
@@ -2507,10 +2505,9 @@ function M.rentals(a:number)
     label(LEFT,if extra then 820 else 830,if U.clock<messageUntil then inline else hint,24,605,WHITE,a)
     local two=q.canCancel or (not active and not q.uncertain and not q.otherDriver and not q.preparing and count>0)
     if two then button(if extra then 886 else 906,if q.refundPending then "Retry refund" elseif q.canCancel then "Cancel reservation" elseif pending then "Cancel request" else "Reserve taxi",navFocus==BODY and cursor==1,false,a) end
-    button(if extra then 976 else 1000,if q.refundPending then "Route to hub" elseif q.reserved or q.locate then "Route to taxi" elseif pending then "Route to yard" elseif repair then "Route to repair" elseif active then "Route to return bay" else "Route to hub",navFocus==BODY and (not two or cursor==2),false,a)
+    button(if extra then 976 else 1000,if q.refundPending then "Route to hub" elseif q.reserved or q.locate then "Route to taxi" elseif pending then "Route to yard" elseif repair then "Route to repair" elseif active then "Route to return bay" else "Route to hub",navFocus==BODY and (cursor==2 or (not two and cursor==1)),false,a)
     if extra and not collect then
-        local title=if q.roadside then "Cancel assistance" elseif q.canCall then "Call mechanic  $"..q.repair
-            elseif cover then "Damage waiver  On (+30%)" else "Damage waiver  Off (+30%)"
+        local title=if cover then "Damage waiver  On (+30%)" else "Damage waiver  Off (+30%)"
         button(1066,title,navFocus==BODY and cursor==3,false,a)
         return
     elseif collect then
@@ -2887,11 +2884,9 @@ function M.select(toggle: () -> (), ready:boolean?)
             if not q.vehicle and not q.pending and not q.uncertain and not q.otherDriver then
                 M.cover=not M.cover
                 messageUntil=0
-            elseif q.roadside then feedback(Tiers.requestMechanic(q.repair))
             elseif view.online or Ride.busy() or Offer.pending() or Ride.trip() or Services.active then
                 M.confirmCollection=false
                 feedback("Finish your job and go offline first.")
-            elseif q.canCall then feedback(Tiers.requestMechanic(q.repair))
             elseif q.canTest and q.collectionFee then
                 local confirm=M.confirmCollection==true and q.confirmCollection
                 local response=Tiers.requestCollection(confirm)
@@ -3195,7 +3190,7 @@ local function navigate()
             local q=Tiers.rentalSummary()
             if q.canTest then first=2 cursor=math.max(2,cursor)
             elseif not q.canCancel and (q.uncertain or q.otherDriver or q.vehicle or q.preparing or #q.fleet==0) then cursor=1 last=1 end
-            if q.canCall or q.roadside or (not q.vehicle and not q.pending and not q.uncertain and not q.otherDriver and #q.fleet>1) then last=3 end
+            if (not q.vehicle and not q.pending and not q.uncertain and not q.otherDriver and #q.fleet>1) then last=3 end
             if q.canTest and q.collectionFee and not q.locate and not (q.due or (q.body and q.body<q.minimum)) then last=3 end
             if up or down then M.confirmCollection=false end
             if down and cursor<last then cursor+=1 return end

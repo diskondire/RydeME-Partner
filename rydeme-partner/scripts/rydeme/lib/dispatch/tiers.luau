@@ -266,7 +266,6 @@ function M.rentalRefusal():string?
     local r=rental
     if not r or r.driver~=Profiles.id then return nil end
     if r.verifying then return "Confirming repair." end
-    if r.road then return "Wait for roadside assistance." end
     if not r.started then return "Collect your reserved taxi first." end
     if not U.exists(r.cab) then return "Rental vehicle unavailable." end
     local _,body=Condition.inspect(r.cab)
@@ -554,22 +553,7 @@ local function pollSpawn(dt:number,allowed:boolean)
     return true
 end
 
-local serviceVan="0xFBE64412FD712CE6" -- Speedo  vise-validate: model-hash
-local mechanic="0x8BC9CD70406E92B4" -- yard staff  vise-validate: model-hash
-local function stopRoad(r:any,reason:string?)
-    local a=r and r.road
-    if not a then return end
-    r.road=nil
-    if a.task and not a.task.done then a.task:release() end
-    if a.ped and U.exists(a.ped) and U.model_of(a.ped)==mechanic then
-        require("rydeme/passengers/walk").forget(a.ped)
-        U.call("ENTITY::SET_PED_AS_NO_LONGER_NEEDED","buf->",U.handle_buffer(a.ped))
-    end
-    if a.van and U.exists(a.van) and U.model_of(a.van)==serviceVan then handback(a.van) end
-    if reason then message(reason) end
-end
 local function releaseLease(r:any)
-    stopRoad(r,nil)
     if restoreKeys(r)==false then Hub.pendingLock=r end
     unmark()
     if (r.spawned or r.claimed) and U.model_of(r.cab)==r.rawModel then handback(r.cab) end
@@ -719,13 +703,12 @@ local function finishRepair(r:any)
         receipt("RydeTaxi repair",price,if price==0 then "Covered by your collision waiver." else "Your taxi is ready for work.")
     else message("Check your balance before retrying payment.") end
 end
-local function repairTaxi(r:any,dispatch:any?)
-    if r.verifying or r.repairing or r.settling or r.paying or r.uncertain or (not dispatch and not atWorkshop(r)) or M.repairDue(r.cab)==0 then return end
+local function repairTaxi(r:any)
+    if r.verifying or r.repairing or r.settling or r.paying or r.uncertain or not atWorkshop(r) or M.repairDue(r.cab)==0 then return end
     local _,body=Condition.inspect(r.cab)
     if not body then message("Cannot check taxi damage.") return end
     local price=repairPrice(r,body)
-    if not dispatch and price~=r.quote then message("Repair quote changed.") return end
-    if dispatch and (dispatch~=r.road or price~=dispatch.price) then message("Repair quote changed. Request again.") return end
+    if price~=r.quote then message("Repair quote changed.") return end
     if not fitted(r) then message("Unable to verify rental.") return end
     local bank=0x545AA73A
     local before=nil
@@ -745,102 +728,6 @@ local function repairTaxi(r:any,dispatch:any?)
         r.verifying={untilAt=U.clock+2,price=price,before=before}
     end
     finishRepair(r)
-end
-function M.requestMechanic(price:number):string
-    local r=rental
-    if not r or not r.started or r.driver~=Profiles.id or r.exiting or r.invoice or r.uncertain
-        or r.collectRequested or r.bill>0 or r.settling or r.paying then return "Service unavailable" end
-    if r.verifying then return "Confirming repair." end
-    if r.road then stopRoad(r,nil) return "Roadside assistance cancelled." end
-    if not r.atWheel or U.speed(r.cab)>=0.5 then return "Park and stay in the driver's seat." end
-    if atWorkshop(r) then return "Close the phone to use this garage." end
-    local _,body=Condition.inspect(r.cab)
-    if not body or body>=RENTAL_MIN_BODY or price~=repairPrice(r,body) then return "Check your repair quote again." end
-    local pos=U.position(r.cab)
-    if not pos then return "Cannot locate your taxi." end
-    if not fitted(r) then return "Unable to verify rental." end
-    r.road={at=pos,price=price,deadline=U.clock+70,index=0}
-    closeHub()
-    return "Mechanic requested. Stay parked here."
-end
-
-local function roadTick(r:any,dt:number,allowed:boolean)
-    local a=r.road
-    local H=require("vise_helpers")
-    local here=U.position(r.cab)
-    local fail="Mechanic unavailable. No charge."
-    if not allowed or r.bill>0 or not here or U.distance(here,a.at)>2 or U.speed(r.cab)>=0.5
-        or U.model_of(r.cab)~=r.rawModel then stopRoad(r,"Service cancelled. Stay parked and offline.") return end
-    if U.clock>=a.deadline then stopRoad(r,fail) return end
-    if a.task then
-        local t=a.task
-        if not t.done then t:poll(dt) end
-        if not t.done then return end
-        a.task=nil
-        if not t.entity or not U.exists(t.entity) then stopRoad(r,fail) return end
-        if not a.van then
-            a.van=t.entity
-            if U.model_of(a.van)~=serviceVan then stopRoad(r,fail) return end
-            a.task=H.spawn_ped_tracked(mechanic,a.node.x+2,a.node.y,a.node.z,0,8)
-            if not a.task then stopRoad(r,fail) end
-            return
-        end
-        a.ped=t.entity
-        local ok,free=U.call("VEHICLE::IS_VEHICLE_SEAT_FREE","h,i32->b",a.van,-1)
-        if not ok or not free or U.model_of(a.ped)~=mechanic or U.model_of(a.van)~=serviceVan
-            or not U.call("PED::SET_PED_INTO_VEHICLE","h,h,i32->",a.ped,a.van,-1) then stopRoad(r,fail) end
-        return
-    end
-    if U.clock<(a.next or 0) then return end
-    a.next=U.clock+0.35
-    if not a.van then
-        if a.index>=8 then stopRoad(r,"No clear road nearby. Park closer to a street.") return end
-        local angle=a.index*math.pi/4
-        a.index+=1
-        local p=require("rydeme/locations/pick").road_node({x=here.x+40*math.cos(angle),y=here.y+40*math.sin(angle),z=here.z})
-        if not p or math.abs(p.z-here.z)>4 or U.distance(p,here)<22 then return end
-        local scan=require("rydeme/passengers/peds").scan
-        for _,kind in {1,2} do
-            local near=scan(p.x,p.y,p.z,6,kind,if kind==2 then "MISC::_GET_VEHICLE_FROM_INDEXED_ITEM" else nil)
-            if near.err or near.count~=0 then return end
-        end
-        a.node=p
-        a.task=H.spawn_vehicle_tracked(serviceVan,p.x,p.y,p.z,math.atan2(p.x-here.x,here.y-p.y),8)
-        if not a.task then stopRoad(r,fail) end
-        return
-    end
-    if not U.exists(a.ped) or not U.exists(a.van) or U.model_of(a.ped)~=mechanic or U.model_of(a.van)~=serviceVan then stopRoad(r,fail) return end
-    local ok,dead=U.call("ENTITY::IS_ENTITY_DEAD","h->b",a.ped)
-    local pos=U.position(a.ped)
-    if not ok or dead or not pos then stopRoad(r,fail) return end
-    local d=U.distance(pos,here)
-    local read,driver=U.call("VEHICLE::GET_PED_IN_VEHICLE_SEAT","h,i32->h",a.van,-1)
-    if not read then return end
-    if driver==a.ped then
-        -- Leave a blocked van and cover the final stretch on foot.
-        if U.speed(a.van)<1 then a.still=a.still or U.clock else a.still=nil end
-        if a.still and (d<=13 or (d<=48 and U.clock-a.still>=9)) then
-            if not a.leaving then
-                a.leaving=U.call("TASK::TASK_LEAVE_VEHICLE","h,h,i32,u64,u64,u64,i32->",a.ped,a.van,0,0,0,0,0)
-            end
-        elseif not a.leaving and U.clock>=(a.driveAt or 0) then
-            a.driveAt=U.clock+6
-            if not H.drive_vehicle_to_coord(a.van,here.x,here.y,here.z,9) then stopRoad(r,fail) return end
-            if not a.sent then message("Mechanic on the way. Stay parked.") a.sent=true end
-        end
-    elseif a.leaving then
-        if d<=3.8 and math.abs(pos.z-here.z)<2 then
-            if not a.work then a.work=U.clock+4 message("Mechanic inspecting your taxi.") end
-            if U.clock>=a.work then
-                repairTaxi(r,a)
-                stopRoad(r,nil)
-            end
-        elseif U.clock>=(a.walkAt or 0) then
-            a.work=nil
-            a.walkAt=U.clock+5
-            require("rydeme/passengers/walk").start(a.ped,here,2.5)
-        end
-    end
 end
 local function click(action:string,site:any,r:any,held:string?)
     local H=require("vise_helpers")
@@ -1239,7 +1126,6 @@ function M.hubUnload()
     if rental and not rental.started and not rental.entered and not rental.paying then
         M.cancelReservation()
     end
-    stopRoad(rental,nil)
     returnObjective(nil)
     collectTick(true)
     closeHub()
@@ -1443,7 +1329,6 @@ local function hubTick(dt:number,offline:boolean,busy:boolean)
         if not r.name then closeHub() return end
         if r.driver~=Profiles.id then
             r.atWheel=false
-            stopRoad(r,nil)
             unmark() closeHub()
             return
         end
@@ -1468,9 +1353,8 @@ local function hubTick(dt:number,offline:boolean,busy:boolean)
                 return
             end
             -- Keep cheap identity/liveness checks running. The kit native can
-            -- cost 30+ ms, so verify at handoffs/actions and during road work.
-            if not current or (r.road and not Cabs.taxiFit(r.cab,r.rawModel)) then
-                stopRoad(r,"Unable to verify rental.")
+            -- cost 30+ ms, so verify at handoffs and actions.
+            if not current then
                 r.verifyAt=0
                 closeHub() return
             end
@@ -1485,7 +1369,6 @@ local function hubTick(dt:number,offline:boolean,busy:boolean)
             if U.clock<(r.retryFitAt or 0) then return end
             if not fitted(r) then
                 r.retryFitAt=U.clock+1
-                stopRoad(r,"Unable to verify rental.")
                 closeHub()
                 return
             end
@@ -1528,11 +1411,6 @@ local function hubTick(dt:number,offline:boolean,busy:boolean)
         else
             M.rentalTime(dt,driving)
             if r.collectRequested then beginCollection(r,ped,offline,busy,driving) return end
-        end
-        if r.road then
-            roadTick(r,dt,offline and not busy and driving)
-            closeHub()
-            return
         end
         if not driving and not (near and not r.started and not r.entered) then closeHub() return end
         near=math.abs(site.z-at.z)<2.8 and U.distance(at,site)<=64
@@ -1645,16 +1523,15 @@ function M.rentalSummary():any
     end
     spec.body=r.lastBody
     spec.repair=repairPrice(r,spec.body)
-    spec.roadside=r.road~=nil
-    spec.canCall=spec.canTest and r.atWheel and not r.invoice and spec.body~=nil and spec.body<RENTAL_MIN_BODY
     spec.due=r.invoice or (spec.body and spec.body<spec.minimum) or (not spec.body and r.due)
     if r.started and not r.atWheel then
         spec.destination=U.position(r.cab) or spec.destination
         spec.location="rented taxi"
         spec.locate=true
     elseif r.started and spec.due then
-        spec.destination=repairPoint(r,U.position(r.cab))
-        spec.location=spec.destination.name or "VCIA repair bay"
+        local hub,bay=context.nearestTaxiHub(U.position(r.cab))
+        spec.destination=bay
+        spec.location=hub.label
     elseif r.started then
         local pos=U.position(r.cab)
         local free,target=insideBay(pos)

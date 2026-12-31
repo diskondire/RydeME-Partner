@@ -306,6 +306,8 @@ do
         check(Tiers.requestCollection(false):find("free"),"no fee in return bay")
         park=require("rydeme/economy/services").nearest(park).Repair.point
         bodyHealth=0.6 press(0)
+        local _,bay=C.nearestTaxiHub(park)
+        check(Tiers.rentalSummary().destination==bay,"route to taxi bay even at a closer garage")
         check(prompt and prompt.text:find("Repair"),"Pay n Spray workshop")
         H.repair_vehicle=function() bodyHealth=1 bank-=250 writes+=1 return true end
         press(-1) press(1) press(0)
@@ -589,12 +591,14 @@ do
         check(bank==698 and writes==2,"below threshold charged once")
         park={x=park.x+45,y=park.y,z=park.z}
         bodyHealth=.70 press(0)
-        check(Tiers.requestMechanic(0):find("requested") and Tiers.rentalRefusal(),"mechanic blocks shifts")
-        Tiers.hubTick(.1,false,false)
-        check(not Tiers.rentalSummary().roadside and writes==2,"cancel if signed in")
-        Tiers.requestMechanic(0)
-        Tiers.requestMechanic(0)
-        check(not Tiers.rentalSummary().roadside and writes==2,"cancel at no charge")
+        local info=Tiers.rentalSummary()
+        check(not Tiers.requestMechanic and not info.canCall and not info.roadside and writes==2,"no mobile mechanic or charge")
+        for _,pair in {{C.taxiHub,C.taxiReturn},{C.gellhornHub,C.gellhornBay},{C.rentalOffice,C.officeBay}} do
+            park=pair[1]
+            press(0)
+            local repair=Tiers.rentalSummary()
+            check(repair.destination==pair[2] and repair.location==park.label,"repair route to "..park.label)
+        end
         bodyHealth=1 held=false park=savedPark
         Tiers.clearRental()
         stats.current,vise.native.call,H.repair_vehicle=current,api,fix
