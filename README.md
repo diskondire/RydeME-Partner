@@ -2,6 +2,14 @@
 
 # RydeME Partner
 
+**[v0.8 Alpha · RydeTaxi and Rentals](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.8)**
+
+Reserve a taxi from Rentals, collect it at the marked office and take app, stand or street fares. The lower of body and engine health must be at least 85% for rental service. Visit a workshop for $250 or opt into Auto Repair for the current rental at $325 per repair. The damage waiver covers either method at 50–84% health.
+
+For Auto Repair, go offline, park in the driver's seat with no passengers and close the phone. Stay stopped for two seconds. Check the repair receipt before resuming service. Leave Auto Repair off for manual repairs. Return at a hub for free or request a $100 collection from a safe parking spot away from traffic.
+
+### Previous versions
+
 [**v0.7.1 diagnostic hotfix**](rydeme-partner/releases/v0.7.1/) adds withdrawal reasons for Booking unavailable. [Download manual ZIP](https://github.com/diskondire/RydeME-Partner/raw/refs/heads/main/rydeme-partner/releases/v0.7.1/RydeMe.v0.7.1.zip)
 
 **v0.7 · Windows · GTA VI 1.0.2.1 · VISE 1.2.1**
