@@ -1,5 +1,18 @@
 # RydeME Partner
 
+<a id="v08-alpha--rydetaxi-and-rentals"></a>
+
+## v0.8 · RydeTaxi and Rentals
+
+[GitHub release](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.8) · [Manual ZIP, checksum and rollback](rydeme-partner/releases/v0.8/)
+
+- Take RydeTaxi app bookings, pick up at taxi stands or stop for a street hail. Street hails can include fare negotiation.
+- Reserve a taxi from the phone or a rental office. The first 30 minutes are prepaid, and cancelling before pickup refunds the prepayment.
+- Both body and engine health must be at least 85% for rental service. Workshop repairs cost $250. Optional Auto Repair costs $325 per repair and starts off for each rental. The damage waiver covers either repair method at 50–84% health.
+- Return the taxi at a hub for free or request $100 collection from a safe parking spot clear of traffic.
+
+Tested on GTA VI 1.0.2.1 with VISE 1.2.1. A full live retest of delayed collection is pending. Real-money balance changes were exercised with offline fixtures.
+
 ## v0.7.1 booking diagnostics
 
 The VISE log now records the original response, streak and failed validation check for withdrawn offers. This helps investigate [issue #10](https://github.com/diskondire/RydeME-Partner/issues/10). The cause on Victory Bogdy 3.4.1 remains unconfirmed. Booking safeguards are unchanged.
