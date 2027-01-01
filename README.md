@@ -229,8 +229,10 @@ The project uses AI tools to assist with coding, refactoring, debugging, technic
 
 People set the creative direction, choose features and decide development priorities. AI-assisted implementations are subject to review, refinement and in-game testing. They may still contain errors or cause compatibility issues and unexpected behaviour.
 
-## Credits
+## Verification for LibertyCity Mods.
+https://libertycity.net/user/diskondire/
 
+## Credits
 RydeME Partner began as a fork of [OberDriver by armaku-mods](https://github.com/armaku-mods/OberDriver). The original developer's work provided the foundation for this independent project, which focuses on expanding ride-hailing into a driver career.
 
 Credit remains with the original creators, including armaku-mods, the VISE developers and contributors from the wider modding community.
