@@ -1,4 +1,4 @@
-# RydeME Partner v0.8 Alpha
+# RydeME Partner v0.8
 
 RydeTaxi adds app bookings, taxi stands, street hails and fare negotiation. Rent a taxi from the phone or a rental office. The first 30 minutes are prepaid. Cancel before pickup for a refund.
 
@@ -12,7 +12,7 @@ RydeTaxi adds app bookings, taxi stands, street hails and fare negotiation. Rent
 ## Manual installation
 
 1. Close GTA VI and the launcher. Back up your scripts, profiles and saves.
-2. Verify RydeMe.v0.8.0.zip against SHA256SUMS.txt using Get-FileHash.
+2. Download `RydeMe.v0.8.0.zip` and `SHA256SUMS.txt` from the [official v0.8 release](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.8). Verify the ZIP using `Get-FileHash`.
 3. Extract outside the game directory. Merge the scripts folder into the game directory, replacing matching runtime files. Keep scripts/.data and existing settings.
 4. Confirm v0.8.0 in the VISE log. To roll back, close the game and restore the previous scripts backup.
 
