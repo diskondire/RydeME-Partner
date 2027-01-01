@@ -2,13 +2,13 @@
 
 # RydeME Partner
 
-**[v0.8 Alpha · RydeTaxi and Rentals](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.8)**
+**[v0.8 · RydeTaxi and Rentals](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.8)**
 
 Reserve a taxi from Rentals, collect it at the marked office and take app, stand or street fares. The lower of body and engine health must be at least 85% for rental service. Visit a workshop for $250 or opt into Auto Repair for the current rental at $325 per repair. The damage waiver covers either method at 50–84% health.
 
 For Auto Repair, go offline, park in the driver's seat with no passengers and close the phone. Stay stopped for two seconds. Check the repair receipt before resuming service. Leave Auto Repair off for manual repairs. Return at a hub for free or request a $100 collection from a safe parking spot away from traffic.
 
-[Manual ZIP, checksum and rollback](rydeme-partner/releases/v0.8/) · [What's new](CHANGELOG.md#v08-alpha--rydetaxi-and-rentals)
+[Manual ZIP, checksum and rollback](rydeme-partner/releases/v0.8/) · [What's new](CHANGELOG.md#v08--rydetaxi-and-rentals)
 
 ### Previous versions
 
@@ -31,13 +31,13 @@ RydeME Partner is an independent ride-hailing career mod for GTA VI. Choose the 
 
 ## Latest update
 
-**v0.8 Alpha · RydeTaxi and Rentals**
+**v0.8 · RydeTaxi and Rentals**
 
 - **Rent a taxi.** Reserve it in Rentals and collect it at the marked office. The taxi rental starts with 30 minutes prepaid.
 - **Choose how you pick up fares.** Take app bookings, wait at a taxi stand or respond to street hails. Street hails can include fare negotiation.
 - **Manage the rental.** Repair at a workshop or enable Auto Repair. Return the taxi at a hub or request collection.
 
-[Full changelog](CHANGELOG.md#v08-alpha--rydetaxi-and-rentals) · [Alpha testing and limitations](rydeme-partner/releases/v0.8/#testing)
+[Full changelog](CHANGELOG.md#v08--rydetaxi-and-rentals) · [Testing and limitations](rydeme-partner/releases/v0.8/#testing)
 
 ![RydeTaxi update cover featuring Maria and the taxi fleet](docs/promo/rydetaxi-v08-cover.webp)
 
@@ -62,7 +62,7 @@ RydeME Partner is an independent ride-hailing career mod for GTA VI. Choose the 
 1. Close GTA VI, the launcher and any tools that monitor your settings.
 2. Back up your `scripts` folder (including hidden files), profiles and story saves.
 3. Install the full [VISE 1.2.1 runner](https://github.com/letilav0/VISE/releases/tag/v1.2.1).
-4. Download the [RydeME v0.8 Alpha manual ZIP](rydeme-partner/releases/v0.8/RydeMe.v0.8.0.zip). Check its SHA-256 against the published checksum, then extract it outside the game folder.
+4. Download the [RydeME v0.8 manual ZIP](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.8). Check its SHA-256 against the published checksum, then extract it outside the game folder.
 5. Copy the extracted `scripts` folder into your main GTA VI folder. **Merge the folders** and overwrite only matching RydeME runtime files. Keep `scripts/.data`, your settings and other mods.
 6. Launch GTA VI and look for `v0.8.0` in `vise.log`.
 
