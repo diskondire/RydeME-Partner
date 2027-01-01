@@ -1,4 +1,6 @@
-# RydeME Partner v0.7
+# RydeME Partner v0.7 driver guide
+
+**Current release: [RydeME Partner v0.8 · RydeTaxi and Rentals](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.8).** For the latest build, use its official manual ZIP and checksum, the [v0.8 installation and testing guide](releases/v0.8/), and confirm `v0.8.0` in `vise.log`. This guide describes the earlier v0.7 release; its instructions below are for that version.
 
 Go online to see high-demand areas and suggestions between rides. **Demand map** and **Dispatcher alerts** start on unless you have switched them off. Go offline and open **Settings → Configuration** to change them independently. Home still shows pickup availability with both off.
 
@@ -23,6 +25,8 @@ Paid rides require enough room in the bank for the entire payment. An early stor
 Passenger spawning can cause a brief stutter. VISE Menu performance warnings remain under investigation. One pickup after a cinematic jump ended in a graphics driver crash. Its cause remains unknown. Native verification remains partial for payment persistence, controller input, outfit fit, blocked exits and passenger cleanup.
 
 ## Installation
+
+**Installing v0.8 instead?** Follow the [v0.8 release instructions](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.8). The steps below apply only to v0.7.
 
 Download the [v0.7 manual ZIP](releases/v0.7/) and verify its [SHA-256](releases/v0.7/SHA256SUMS.txt). Extract it outside the game. Close the game, launcher and settings watcher. Back up the entire `scripts` folder including hidden files and `.data`, plus profiles and story saves.
 
@@ -252,7 +256,7 @@ The ZIP maps [source modules](scripts/rydeme/lib/) to `scripts/lib/rydeme/`. The
 
 ### Install and recover
 
-Use the [manual upgrade and rollback guide](releases/v0.7/). Keep current player stores and saves when restoring runtime files. Older installer receipts describe the older build only.
+For v0.8 use the [current manual upgrade and rollback guide](releases/v0.8/). For v0.7 use the [v0.7 upgrade and rollback guide](releases/v0.7/). Keep current player stores and saves when restoring runtime files. Older installer receipts describe the older build only.
 
 ### Driver data
 
