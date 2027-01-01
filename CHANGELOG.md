@@ -1,6 +1,8 @@
 # RydeME Partner
 
-## v0.8 Alpha · RydeTaxi and Rentals
+<a id="v08-alpha--rydetaxi-and-rentals"></a>
+
+## v0.8 · RydeTaxi and Rentals
 
 [GitHub release](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.8) · [Manual ZIP, checksum and rollback](rydeme-partner/releases/v0.8/)
 
