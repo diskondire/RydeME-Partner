@@ -231,8 +231,6 @@ People set the creative direction, choose features and decide development priori
 
 ## Credits
 
-RydeME Partner began as a fork of [OberDriver by armaku-mods](https://github.com/armaku-mods/OberDriver). The original developer's work provided the foundation for this independent project, which focuses on expanding ride-hailing into a driver career.
+RydeME Partner is developed by **diskondire** with AI assistance from Codex. It began as a fork of [OberDriver by armaku](https://github.com/armaku-mods/OberDriver) and runs on [VISE by letilav0](https://github.com/letilav0/VISE). Thanks to [ACDevkit’s Kerosene](https://github.com/ACDevkit/Kerosene) for catalogue metadata, **Sylvester404’s VICEHUSTLING** for the phone rendering reference, and **Homestead** for inspiring the [planned Fleet Centre rental browser](docs/ui-preview/v0.8.1/). The mod uses destination data from OberDriver and **GTADB contributors**, facility data from **Open GTA 6 Map**, vehicle reference renders from **Rockstar Games and Take-Two Interactive** via **Cfx.re**, and the **Inter** and **Noto Sans CJK** fonts. See the [full credits](rydeme-partner/README.md#credits) and [bundled license notices](rydeme-partner/scripts/licenses/) for source links and attribution details.
 
-Credit remains with the original creators, including armaku-mods, the VISE developers and contributors from the wider modding community.
-
-[MIT license](LICENSE) · Adapted destination data is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [full credits](rydeme-partner/README.md#credits).
+[MIT license](LICENSE) · Adapted destination and facility data are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
