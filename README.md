@@ -2,23 +2,17 @@
 
 # RydeME Partner
 
-**[v0.8 · RydeTaxi and Rentals](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.8)**
+**GTA VI taxi & ride-hailing career by diskondire**
 
-Reserve a taxi from Rentals, collect it at the marked office and take app, stand or street fares. The lower of body and engine health must be at least 85% for rental service. Visit a workshop for $250 or opt into Auto Repair for the current rental at $325 per repair. The damage waiver covers either method at 50–84% health.
+Work the busy parts of Leonida. Check the demand map between fares, rent a taxi or drive an eligible vehicle, and build your reputation from Bronze to Diamond. Choose from multiple ride services, pick up contextual passengers and earn fares and rewards through your in-game driver app.
 
-For Auto Repair, go offline, park in the driver's seat with no passengers and close the phone. Stay stopped for two seconds. Check the repair receipt before resuming service. Leave Auto Repair off for manual repairs. Return at a hub for free or request a $100 collection from a safe parking spot away from traffic.
+**[Get RydeME Partner v0.8 · RydeTaxi and Rentals](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.8)**
 
-[Manual ZIP, checksum and rollback](rydeme-partner/releases/v0.8/) · [What's new](CHANGELOG.md#v08--rydetaxi-and-rentals)
+New in v0.8: accept phone bookings, wait at taxi stands, or negotiate fares with street-hail passengers in a rented cab.
 
-### Previous versions
+[Manual ZIP, checksum and rollback](rydeme-partner/releases/v0.8/) · [What's new](CHANGELOG.md#v08--rydetaxi-and-rentals) · [Testing and limitations](rydeme-partner/releases/v0.8/#testing) · [Driver guide](rydeme-partner/README.md#driver-guide)
 
-[**v0.7.1 diagnostic hotfix**](rydeme-partner/releases/v0.7.1/) adds withdrawal reasons for Booking unavailable. [Download manual ZIP](https://github.com/diskondire/RydeME-Partner/raw/refs/heads/main/rydeme-partner/releases/v0.7.1/RydeMe.v0.7.1.zip)
-
-**v0.7 · Windows · GTA VI 1.0.2.1 · VISE 1.2.1**
-
-[Download RydeMe v0.7](https://github.com/diskondire/RydeME-Partner/releases/download/v0.7/RydeMe.v0.7.zip) · [Manual installation and checksum](rydeme-partner/releases/v0.7/) · [Previous v0.6.2 package](rydeme-partner/releases/v0.6.2/)
-
-RydeME Partner is an independent ride-hailing career mod for GTA VI. Choose the requests you want, pick up riders in Leonida and build your reputation as a driver.
+*Windows Story Mode · GTA VI 1.0.2.1 · tested with full VISE 1.2.1.*
 
 ![A two-rider RydeLite request with fare, pickup distance and destination on a night drive through Leonida](docs/promo/ride-request.jpg)
 
@@ -45,6 +39,12 @@ RydeME Partner is an independent ride-hailing career mod for GTA VI. Choose the 
 
 ![Managing your taxi rental, meter, repairs and returns](docs/promo/rydetaxi-v08-managing-your-taxi.webp)
 
+### Rental repair and return details
+
+Reserve a taxi from Rentals, collect it at the marked office and take app, stand or street fares. The lower of body and engine health must be at least 85% for rental service. Visit a workshop for $250 or opt into Auto Repair for the current rental at $325 per repair. The damage waiver covers either method at 50–84% health.
+
+For Auto Repair, go offline, park in the driver's seat with no passengers and close the phone. Stay stopped for two seconds. Check the repair receipt before resuming service. Leave Auto Repair off for manual repairs. Return at a hub for free or request a $100 collection from a safe parking spot away from traffic.
+
 ### v0.7 · Dynamic demand
 
 [Release notes](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.7) · [Verification and limitations](docs/testing/0.7-uat.md)
@@ -65,6 +65,14 @@ RydeME Partner is an independent ride-hailing career mod for GTA VI. Choose the 
 4. Download the [RydeME v0.8 manual ZIP](https://github.com/diskondire/RydeME-Partner/releases/tag/v0.8). Check its SHA-256 against the published checksum, then extract it outside the game folder.
 5. Copy the extracted `scripts` folder into your main GTA VI folder. **Merge the folders** and overwrite only matching RydeME runtime files. Keep `scripts/.data`, your settings and other mods.
 6. Launch GTA VI and look for `v0.8.0` in `vise.log`.
+
+### Previous versions
+
+[**v0.7.1 diagnostic hotfix**](rydeme-partner/releases/v0.7.1/) adds withdrawal reasons for Booking unavailable. [Download manual ZIP](https://github.com/diskondire/RydeME-Partner/raw/refs/heads/main/rydeme-partner/releases/v0.7.1/RydeMe.v0.7.1.zip)
+
+**v0.7 · Windows · GTA VI 1.0.2.1 · VISE 1.2.1**
+
+[Download RydeMe v0.7](https://github.com/diskondire/RydeME-Partner/releases/download/v0.7/RydeMe.v0.7.zip) · [Manual installation and checksum](rydeme-partner/releases/v0.7/) · [Previous v0.6.2 package](rydeme-partner/releases/v0.6.2/)
 
 ## RydeVans
 
